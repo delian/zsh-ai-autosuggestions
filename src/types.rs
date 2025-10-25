@@ -287,6 +287,9 @@ pub enum DaemonError {
     #[error("Configuration error: {0}")]
     ConfigError(String),
     
+    #[error("Instance management error: {0}")]
+    InstanceError(String),
+    
     #[error("IO error: {0}")]
     IoError(#[from] std::io::Error),
     
@@ -304,6 +307,7 @@ impl Clone for DaemonError {
             DaemonError::CacheError(msg) => DaemonError::CacheError(msg.clone()),
             DaemonError::IpcError(msg) => DaemonError::IpcError(msg.clone()),
             DaemonError::ConfigError(msg) => DaemonError::ConfigError(msg.clone()),
+            DaemonError::InstanceError(msg) => DaemonError::InstanceError(msg.clone()),
             DaemonError::IoError(e) => DaemonError::IoError(std::io::Error::new(e.kind(), e.to_string())),
             DaemonError::JsonError(_) => DaemonError::ConfigError("JSON parsing error".to_string()),
             DaemonError::TomlError(_) => DaemonError::ConfigError("TOML parsing error".to_string()),

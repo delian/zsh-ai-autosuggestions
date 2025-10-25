@@ -139,13 +139,21 @@ _zsh_autosuggest_strategy_ai() {
     
     local prefix="$1"
     
-    # Validate input - skip empty or very short prefixes
-    [[ ${#prefix} -lt "$ZSH_AUTOSUGGEST_AI_MIN_PREFIX_LENGTH" ]] && return 1
+    # Temporarily disable debug output to prevent interference with autosuggestions
+    local old_debug_state="$ZSH_AUTOSUGGEST_AI_DEBUG"
+    ZSH_AUTOSUGGEST_AI_DEBUG=false
     
-    # Ensure daemon is available with enhanced fallback handling
-    if ! _zsh_ai_ensure_daemon; then
-        _zsh_ai_handle_ai_failure "daemon_unavailable"
-        _zsh_ai_try_fallback_strategies "$prefix"
+    # Validate input - skip empty or very short prefixes
+    if [[ ${#prefix} -lt "$ZSH_AUTOSUGGEST_AI_MIN_PREFIX_LENGTH" ]]; then
+        ZSH_AUTOSUGGEST_AI_DEBUG="$old_debug_state"
+        return 1
+    fi
+    
+    # Ensure daemon is available with enhanced fallback handling (suppress output)
+    if ! _zsh_ai_ensure_daemon 2>/dev/null; then
+        _zsh_ai_handle_ai_failure "daemon_unavailable" 2>/dev/null
+        _zsh_ai_try_fallback_strategies "$prefix" 2>/dev/null
+        ZSH_AUTOSUGGEST_AI_DEBUG="$old_debug_state"
         return $?
     fi
     
@@ -153,28 +161,31 @@ _zsh_autosuggest_strategy_ai() {
     local suggestion
     local ai_success=false
     
-    # Try to get AI suggestion with timeout
-    if suggestion=$(_zsh_ai_get_suggestion_with_timeout "$prefix"); then
-        ai_success=true
-        _ZSH_AI_ERROR_COUNT=0  # Reset error count on success
-    else
-        _zsh_ai_handle_ai_failure "suggestion_failed"
-        
-        # Try IPC recovery if suggestion failed
-        if [[ "$ZSH_AUTOSUGGEST_AI_FALLBACK_ON_ERROR" == "true" ]]; then
-            if _zsh_ai_recover_ipc_connection; then
-                if suggestion=$(_zsh_ai_get_suggestion_with_timeout "$prefix"); then
-                    ai_success=true
-                    _ZSH_AI_ERROR_COUNT=0
+    # Try to get AI suggestion with timeout (suppress debug output)
+    {
+        if suggestion=$(_zsh_ai_get_suggestion_with_timeout "$prefix" 2>/dev/null); then
+            ai_success=true
+            _ZSH_AI_ERROR_COUNT=0  # Reset error count on success
+        else
+            _zsh_ai_handle_ai_failure "suggestion_failed" 2>/dev/null
+            
+            # Try IPC recovery if suggestion failed
+            if [[ "$ZSH_AUTOSUGGEST_AI_FALLBACK_ON_ERROR" == "true" ]]; then
+                if _zsh_ai_recover_ipc_connection 2>/dev/null; then
+                    if suggestion=$(_zsh_ai_get_suggestion_with_timeout "$prefix" 2>/dev/null); then
+                        ai_success=true
+                        _ZSH_AI_ERROR_COUNT=0
+                    fi
                 fi
             fi
         fi
-    fi
+    } 2>/dev/null
     
     # Return AI suggestion if successful and valid
     if [[ "$ai_success" == "true" && -n "$suggestion" && "$suggestion" != "$prefix" ]]; then
         # Ensure suggestion starts with the prefix (zsh-autosuggestions requirement)
         if [[ "$suggestion" == "$prefix"* ]]; then
+            ZSH_AUTOSUGGEST_AI_DEBUG="$old_debug_state"
             echo "$suggestion"
             return 0
         fi
@@ -182,10 +193,12 @@ _zsh_autosuggest_strategy_ai() {
     
     # AI failed, try fallback strategies if enabled
     if [[ "$ZSH_AUTOSUGGEST_AI_FALLBACK_ON_ERROR" == "true" ]]; then
-        _zsh_ai_try_fallback_strategies "$prefix"
+        _zsh_ai_try_fallback_strategies "$prefix" 2>/dev/null
+        ZSH_AUTOSUGGEST_AI_DEBUG="$old_debug_state"
         return $?
     fi
     
+    ZSH_AUTOSUGGEST_AI_DEBUG="$old_debug_state"
     return 1
 }
 
@@ -631,7 +644,7 @@ _zsh_ai_start_daemon() {
     
     # Start daemon with output redirection
     local daemon_log="/tmp/zsh-ai-daemon-$$.log"
-    if ! eval "$daemon_cmd" >"$daemon_log" 2>&1 &; then
+    if ! eval "$daemon_cmd" >"$daemon_log" 2>&1 & then
         echo "Warning: Failed to start zsh-ai-daemon process" >&2
         _zsh_ai_release_daemon_lock
         return 1
@@ -881,7 +894,7 @@ _zsh_ai_restart_daemon_background() {
     fi
     
     local daemon_log="/tmp/zsh-ai-daemon-monitor-$$.log"
-    if eval "$daemon_cmd" >"$daemon_log" 2>&1 &; then
+    if eval "$daemon_cmd" >"$daemon_log" 2>&1 & then
         _ZSH_AI_DAEMON_PID=$!
         _ZSH_AI_DAEMON_LAST_RESTART_TIME=$current_time
         echo "$_ZSH_AI_DAEMON_PID" > "$_ZSH_AI_DAEMON_PID_FILE"
@@ -2899,6 +2912,210 @@ _zsh_ai_recover_ipc_connection() {
 }
 
 #
+# Build suggestion request JSON message
+#
+_zsh_ai_build_suggestion_request() {
+    local prefix="$1"
+    local context="$2"
+    local provider="${3:-$ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER}"
+    local request_id
+    
+    # Generate unique request ID
+    if command -v uuidgen >/dev/null 2>&1; then
+        request_id=$(uuidgen)
+    else
+        request_id="req_$(date +%s)_$$_$((_ZSH_AI_REQUEST_COUNTER++))"
+    fi
+    
+    # Build request JSON
+    cat <<EOF
+{
+    "type": "GetSuggestion",
+    "id": "$request_id",
+    "provider": "$provider",
+    "prefix": $(printf '%s' "$prefix" | jq -R . 2>/dev/null || echo '""'),
+    "context": $context,
+    "timestamp": $(date +%s)
+}
+EOF
+}
+
+#
+# Build provider-specific request JSON message
+#
+_zsh_ai_build_provider_request() {
+    local provider="$1"
+    local prefix="$2"
+    local context="$3"
+    local request_id
+    
+    # Generate unique request ID
+    if command -v uuidgen >/dev/null 2>&1; then
+        request_id=$(uuidgen)
+    else
+        request_id="provider_req_$(date +%s)_$$_$((_ZSH_AI_REQUEST_COUNTER++))"
+    fi
+    
+    # Build provider-specific request JSON
+    cat <<EOF
+{
+    "type": "GetSuggestion",
+    "id": "$request_id",
+    "provider": "$provider",
+    "prefix": $(printf '%s' "$prefix" | jq -R . 2>/dev/null || echo '""'),
+    "context": $context,
+    "timestamp": $(date +%s)
+}
+EOF
+}
+
+#
+# Ping daemon with retry mechanism
+#
+_zsh_ai_ping_daemon_with_retry() {
+    local max_retries="${ZSH_AUTOSUGGEST_AI_MAX_RETRIES:-3}"
+    local retry_count=0
+    local delay=0.1
+    
+    while [[ $retry_count -lt $max_retries ]]; do
+        if _zsh_ai_ping_daemon; then
+            return 0
+        fi
+        
+        ((retry_count++))
+        if [[ $retry_count -lt $max_retries ]]; then
+            sleep "$delay"
+            delay=$(echo "$delay * 2" | bc 2>/dev/null || echo "0.2")
+        fi
+    done
+    
+    return 1
+}
+
+#
+# Test daemon connection with comprehensive checks
+#
+_zsh_ai_test_daemon_connection() {
+    # Check if socket exists
+    if [[ ! -S "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" ]]; then
+        return 1
+    fi
+    
+    # Test basic connectivity
+    if ! _zsh_ai_ping_daemon; then
+        return 1
+    fi
+    
+    # Test request/response cycle
+    local test_request='{"type":"GetStats","id":"connection_test"}'
+    local response
+    
+    if response=$(_zsh_ai_send_request "$test_request" 2>/dev/null); then
+        # Validate response format
+        if echo "$response" | jq -e '.type' >/dev/null 2>&1; then
+            return 0
+        fi
+    fi
+    
+    return 1
+}
+
+#
+# Get daemon statistics
+#
+_zsh_ai_get_daemon_stats() {
+    local stats_request='{"type":"GetStats","id":"stats_request"}'
+    local response
+    
+    if response=$(_zsh_ai_send_request "$stats_request" 2>/dev/null); then
+        echo "$response"
+        return 0
+    fi
+    
+    return 1
+}
+
+#
+# List available providers
+#
+_zsh_ai_list_providers() {
+    local providers_request='{"type":"ListProviders","id":"providers_request"}'
+    local response
+    
+    if response=$(_zsh_ai_send_request "$providers_request" 2>/dev/null); then
+        if command -v jq >/dev/null 2>&1; then
+            echo "$response" | jq -r '.providers[]? // empty' 2>/dev/null
+        else
+            echo "$response"
+        fi
+        return 0
+    fi
+    
+    return 1
+}
+
+#
+# Check provider health
+#
+_zsh_ai_check_provider_health() {
+    local provider="$1"
+    local health_request
+    local response
+    
+    [[ -n "$provider" ]] || return 1
+    
+    health_request=$(cat <<EOF
+{
+    "type": "CheckProviderHealth",
+    "id": "health_check_$(date +%s)",
+    "provider": "$provider"
+}
+EOF
+)
+    
+    if response=$(_zsh_ai_send_request "$health_request" 2>/dev/null); then
+        echo "$response"
+        return 0
+    fi
+    
+    return 1
+}
+
+#
+# Switch to different provider
+#
+_zsh_ai_switch_provider() {
+    local new_provider="$1"
+    local switch_request
+    local response
+    
+    [[ -n "$new_provider" ]] || return 1
+    
+    switch_request=$(cat <<EOF
+{
+    "type": "SwitchProvider",
+    "id": "switch_$(date +%s)",
+    "provider": "$new_provider"
+}
+EOF
+)
+    
+    if response=$(_zsh_ai_send_request "$switch_request" 2>/dev/null); then
+        if command -v jq >/dev/null 2>&1; then
+            local success
+            success=$(echo "$response" | jq -r '.success // false' 2>/dev/null)
+            if [[ "$success" == "true" ]]; then
+                ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER="$new_provider"
+                echo "$response"
+                return 0
+            fi
+        fi
+    fi
+    
+    return 1
+}
+
+#
 # Parse suggestion response from daemon
 # Handles both direct input and piped input
 #
@@ -3278,6 +3495,22 @@ _zsh_ai_attempt_recovery_from_degradation() {
             _zsh_ai_notify_user "recovery" "AI suggestions restored and working normally."
             return 0
         fi
+    fi
+    
+    return 1
+}
+
+#
+# Check if recovery attempt should be made based on timing
+#
+_zsh_ai_should_attempt_recovery() {
+    local current_time=$(date +%s)
+    local recovery_cooldown="${_ZSH_AI_RECOVERY_COOLDOWN:-60}"
+    local last_recovery="${_ZSH_AI_LAST_RECOVERY_CHECK:-0}"
+    
+    # Check if enough time has passed since last recovery attempt
+    if [[ $((current_time - last_recovery)) -ge $recovery_cooldown ]]; then
+        return 0
     fi
     
     return 1
@@ -4690,3 +4923,625 @@ EOF
 if [[ "${BASH_SOURCE[0]}" != "${0}" ]] || [[ "${(%):-%N}" != "${0}" ]]; then
     _zsh_autosuggest_ai_setup
 fi
+#
+# D
+aemon Instance Recovery and Cleanup Utilities
+# Provides shell functions for detecting and cleaning up stale daemon processes
+#
+
+#
+# Detect and clean up stale daemon processes
+#
+zsh_ai_cleanup_stale_instances() {
+    echo "🧹 Cleaning up stale daemon instances..."
+    
+    local cleaned_count=0
+    local socket_dir="/tmp"
+    local config_dir="$ZSH_AUTOSUGGEST_AI_USER_CONFIG_DIR"
+    
+    # Clean up stale socket files
+    for socket_file in "$socket_dir"/zsh-ai-daemon*.sock; do
+        [[ -e "$socket_file" ]] || continue
+        
+        local lock_file="${socket_file%.sock}.lock"
+        
+        if [[ -f "$lock_file" ]]; then
+            # Check if lock is stale
+            if _zsh_ai_is_lock_stale "$lock_file"; then
+                echo "  Removing stale lock: $lock_file"
+                rm -f "$lock_file" 2>/dev/null
+                ((cleaned_count++))
+            fi
+        fi
+        
+        # Check if socket is orphaned (no corresponding process)
+        if [[ -S "$socket_file" ]] && ! _zsh_ai_is_socket_active "$socket_file"; then
+            echo "  Removing orphaned socket: $socket_file"
+            rm -f "$socket_file" 2>/dev/null
+            ((cleaned_count++))
+        fi
+    done
+    
+    # Clean up stale PID files
+    for pid_file in "$socket_dir"/zsh-ai-daemon*.pid; do
+        [[ -e "$pid_file" ]] || continue
+        
+        if _zsh_ai_is_pid_file_stale "$pid_file"; then
+            echo "  Removing stale PID file: $pid_file"
+            rm -f "$pid_file" 2>/dev/null
+            ((cleaned_count++))
+        fi
+    done
+    
+    # Clean up stale log files (older than 7 days)
+    find "$socket_dir" -name "zsh-ai-daemon*.log" -mtime +7 -type f 2>/dev/null | while read -r log_file; do
+        echo "  Removing old log file: $log_file"
+        rm -f "$log_file" 2>/dev/null
+        ((cleaned_count++))
+    done
+    
+    if [[ $cleaned_count -gt 0 ]]; then
+        echo "✅ Cleaned up $cleaned_count stale files"
+    else
+        echo "✅ No stale instances found"
+    fi
+}
+
+#
+# Check if a lock file is stale
+#
+_zsh_ai_is_lock_stale() {
+    local lock_file="$1"
+    
+    [[ -f "$lock_file" ]] || return 0  # Missing lock file is considered stale
+    
+    # Read lock file content (format: PID|SOCKET_PATH|CREATED_AT|LAST_HEARTBEAT)
+    local lock_content
+    lock_content=$(cat "$lock_file" 2>/dev/null) || return 0
+    
+    local pid socket_path created_at last_heartbeat
+    IFS='|' read -r pid socket_path created_at last_heartbeat <<< "$lock_content"
+    
+    # Check if PID is valid and process is running
+    if [[ -n "$pid" ]] && [[ "$pid" =~ ^[0-9]+$ ]]; then
+        if kill -0 "$pid" 2>/dev/null; then
+            # Process exists, check heartbeat age
+            local current_time=$(date +%s)
+            local heartbeat_age=$((current_time - last_heartbeat))
+            
+            # Consider stale if heartbeat is older than 5 minutes
+            if [[ $heartbeat_age -gt 300 ]]; then
+                return 0  # Stale
+            else
+                return 1  # Not stale
+            fi
+        else
+            return 0  # Process doesn't exist, lock is stale
+        fi
+    else
+        return 0  # Invalid PID format, lock is stale
+    fi
+}
+
+#
+# Check if a socket is actively being used
+#
+_zsh_ai_is_socket_active() {
+    local socket_file="$1"
+    
+    [[ -S "$socket_file" ]] || return 1  # Not a socket
+    
+    # Try to connect to the socket with a timeout
+    if command -v timeout >/dev/null 2>&1; then
+        if echo '{"type":"Ping","id":"test"}' | timeout 1 nc -U "$socket_file" >/dev/null 2>&1; then
+            return 0  # Socket is active
+        fi
+    else
+        # Fallback without timeout
+        if echo '{"type":"Ping","id":"test"}' | nc -U "$socket_file" >/dev/null 2>&1; then
+            return 0  # Socket is active
+        fi
+    fi
+    
+    return 1  # Socket is not responding
+}
+
+#
+# Check if a PID file is stale
+#
+_zsh_ai_is_pid_file_stale() {
+    local pid_file="$1"
+    
+    [[ -f "$pid_file" ]] || return 0  # Missing PID file is considered stale
+    
+    local pid
+    pid=$(cat "$pid_file" 2>/dev/null) || return 0
+    
+    # Check if PID is valid and process is running
+    if [[ -n "$pid" ]] && [[ "$pid" =~ ^[0-9]+$ ]]; then
+        if kill -0 "$pid" 2>/dev/null; then
+            return 1  # Process exists, not stale
+        else
+            return 0  # Process doesn't exist, PID file is stale
+        fi
+    else
+        return 0  # Invalid PID format, PID file is stale
+    fi
+}
+
+#
+# List all daemon instances (running and stale)
+#
+zsh_ai_list_instances() {
+    echo "📋 Daemon Instance Status:"
+    echo ""
+    
+    local found_instances=false
+    local socket_dir="/tmp"
+    
+    # Check for socket files
+    for socket_file in "$socket_dir"/zsh-ai-daemon*.sock; do
+        [[ -e "$socket_file" ]] || continue
+        found_instances=true
+        
+        local lock_file="${socket_file%.sock}.lock"
+        local pid_file="${socket_file%.sock}.pid"
+        local log_file="${socket_file%.sock}.log"
+        
+        echo "Socket: $socket_file"
+        
+        # Check socket status
+        if [[ -S "$socket_file" ]]; then
+            if _zsh_ai_is_socket_active "$socket_file"; then
+                echo "  Status: ✅ Active"
+            else
+                echo "  Status: ❌ Inactive/Orphaned"
+            fi
+        else
+            echo "  Status: ❓ Not a socket"
+        fi
+        
+        # Check lock file
+        if [[ -f "$lock_file" ]]; then
+            local lock_content
+            lock_content=$(cat "$lock_file" 2>/dev/null)
+            if [[ -n "$lock_content" ]]; then
+                local pid socket_path created_at last_heartbeat
+                IFS='|' read -r pid socket_path created_at last_heartbeat <<< "$lock_content"
+                
+                echo "  Lock File: $lock_file"
+                echo "    PID: $pid"
+                echo "    Created: $(date -d "@$created_at" 2>/dev/null || echo "$created_at")"
+                echo "    Last Heartbeat: $(date -d "@$last_heartbeat" 2>/dev/null || echo "$last_heartbeat")"
+                
+                if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                    echo "    Process: ✅ Running"
+                else
+                    echo "    Process: ❌ Not running"
+                fi
+                
+                if _zsh_ai_is_lock_stale "$lock_file"; then
+                    echo "    Lock Status: ❌ Stale"
+                else
+                    echo "    Lock Status: ✅ Valid"
+                fi
+            fi
+        else
+            echo "  Lock File: ❌ Missing"
+        fi
+        
+        # Check PID file
+        if [[ -f "$pid_file" ]]; then
+            local pid
+            pid=$(cat "$pid_file" 2>/dev/null)
+            echo "  PID File: $pid_file (PID: $pid)"
+            
+            if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                echo "    Process: ✅ Running"
+            else
+                echo "    Process: ❌ Not running"
+            fi
+        else
+            echo "  PID File: ❌ Missing"
+        fi
+        
+        # Check log file
+        if [[ -f "$log_file" ]]; then
+            local log_size
+            log_size=$(stat -f%z "$log_file" 2>/dev/null || stat -c%s "$log_file" 2>/dev/null || echo "unknown")
+            local log_modified
+            log_modified=$(stat -f%m "$log_file" 2>/dev/null || stat -c%Y "$log_file" 2>/dev/null)
+            echo "  Log File: $log_file"
+            echo "    Size: $log_size bytes"
+            if [[ -n "$log_modified" ]]; then
+                echo "    Modified: $(date -d "@$log_modified" 2>/dev/null || echo "$log_modified")"
+            fi
+        else
+            echo "  Log File: ❌ Missing"
+        fi
+        
+        echo ""
+    done
+    
+    if [[ "$found_instances" != "true" ]]; then
+        echo "No daemon instances found."
+    fi
+}
+
+#
+# Force restart daemon with cleanup
+#
+zsh_ai_restart_daemon() {
+    echo "🔄 Restarting daemon with cleanup..."
+    
+    # Stop current daemon
+    zsh_ai_stop_daemon_force
+    
+    # Clean up stale instances
+    zsh_ai_cleanup_stale_instances
+    
+    # Start daemon
+    if _zsh_ai_start_daemon; then
+        echo "✅ Daemon restarted successfully"
+        
+        # Verify daemon is working
+        if _zsh_ai_ping_daemon >/dev/null 2>&1; then
+            echo "✅ Daemon is responding to requests"
+        else
+            echo "⚠️  Daemon started but not responding to requests"
+        fi
+    else
+        echo "❌ Failed to restart daemon"
+        return 1
+    fi
+}
+
+#
+# Force stop daemon and clean up all related processes
+#
+zsh_ai_stop_daemon_force() {
+    echo "🛑 Force stopping daemon..."
+    
+    local stopped_count=0
+    
+    # Stop daemon using existing function first
+    if _zsh_ai_stop_daemon >/dev/null 2>&1; then
+        ((stopped_count++))
+    fi
+    
+    # Find and kill any remaining daemon processes
+    local daemon_pids
+    daemon_pids=$(pgrep -f "zsh-ai-daemon" 2>/dev/null)
+    
+    if [[ -n "$daemon_pids" ]]; then
+        echo "  Found running daemon processes: $daemon_pids"
+        
+        for pid in $daemon_pids; do
+            if kill -0 "$pid" 2>/dev/null; then
+                echo "  Stopping process $pid..."
+                kill "$pid" 2>/dev/null
+                sleep 0.5
+                
+                # Force kill if still running
+                if kill -0 "$pid" 2>/dev/null; then
+                    echo "  Force killing process $pid..."
+                    kill -9 "$pid" 2>/dev/null
+                fi
+                ((stopped_count++))
+            fi
+        done
+    fi
+    
+    # Clean up socket files
+    local socket_dir="/tmp"
+    for socket_file in "$socket_dir"/zsh-ai-daemon*.sock; do
+        [[ -e "$socket_file" ]] && rm -f "$socket_file" 2>/dev/null
+    done
+    
+    # Clean up lock files
+    for lock_file in "$socket_dir"/zsh-ai-daemon*.lock; do
+        [[ -e "$lock_file" ]] && rm -f "$lock_file" 2>/dev/null
+    done
+    
+    # Clean up PID files
+    for pid_file in "$socket_dir"/zsh-ai-daemon*.pid; do
+        [[ -e "$pid_file" ]] && rm -f "$pid_file" 2>/dev/null
+    done
+    
+    # Reset daemon state variables
+    _ZSH_AI_DAEMON_PID=""
+    _ZSH_AI_DAEMON_SESSION_ID=""
+    _ZSH_AI_DAEMON_SHARED_SESSIONS=()
+    
+    if [[ $stopped_count -gt 0 ]]; then
+        echo "✅ Stopped $stopped_count daemon processes"
+    else
+        echo "✅ No daemon processes were running"
+    fi
+}
+
+#
+# Comprehensive daemon health check and diagnostics
+#
+zsh_ai_daemon_diagnostics() {
+    echo "🔍 Comprehensive Daemon Diagnostics"
+    echo "=================================="
+    echo ""
+    
+    # Basic system information
+    echo "System Information:"
+    echo "  OS: $(uname -s)"
+    echo "  Shell: $SHELL"
+    echo "  User: $USER"
+    echo "  Current PID: $$"
+    echo "  Working Directory: $PWD"
+    echo ""
+    
+    # Configuration status
+    echo "Configuration:"
+    echo "  AI Enabled: $ZSH_AUTOSUGGEST_AI_ENABLED"
+    echo "  Socket Path: $ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET"
+    echo "  Config Dir: $ZSH_AUTOSUGGEST_AI_USER_CONFIG_DIR"
+    echo "  Install Dir: $ZSH_AUTOSUGGEST_AI_USER_INSTALL_DIR"
+    echo ""
+    
+    # Daemon status
+    echo "Daemon Status:"
+    local daemon_binary
+    daemon_binary=$(_zsh_ai_get_daemon_binary_path 2>/dev/null)
+    if [[ -n "$daemon_binary" ]] && [[ -x "$daemon_binary" ]]; then
+        echo "  Binary: ✅ $daemon_binary"
+    else
+        echo "  Binary: ❌ Not found or not executable"
+    fi
+    
+    if [[ -S "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" ]]; then
+        echo "  Socket: ✅ $ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET"
+        
+        if _zsh_ai_is_socket_active "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET"; then
+            echo "  Socket Status: ✅ Active and responding"
+        else
+            echo "  Socket Status: ❌ Not responding"
+        fi
+    else
+        echo "  Socket: ❌ Not found"
+    fi
+    
+    local lock_file="${ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET%.sock}.lock"
+    if [[ -f "$lock_file" ]]; then
+        echo "  Lock File: ✅ $lock_file"
+        
+        if _zsh_ai_is_lock_stale "$lock_file"; then
+            echo "  Lock Status: ❌ Stale"
+        else
+            echo "  Lock Status: ✅ Valid"
+        fi
+        
+        # Show lock file contents
+        local lock_content
+        lock_content=$(cat "$lock_file" 2>/dev/null)
+        if [[ -n "$lock_content" ]]; then
+            local pid socket_path created_at last_heartbeat
+            IFS='|' read -r pid socket_path created_at last_heartbeat <<< "$lock_content"
+            echo "    PID: $pid"
+            echo "    Created: $(date -d "@$created_at" 2>/dev/null || echo "$created_at")"
+            echo "    Last Heartbeat: $(date -d "@$last_heartbeat" 2>/dev/null || echo "$last_heartbeat")"
+            
+            if [[ -n "$pid" ]] && kill -0 "$pid" 2>/dev/null; then
+                echo "    Process Status: ✅ Running"
+            else
+                echo "    Process Status: ❌ Not running"
+            fi
+        fi
+    else
+        echo "  Lock File: ❌ Not found"
+    fi
+    
+    echo ""
+    
+    # Health check
+    echo "Health Check:"
+    if _zsh_ai_ping_daemon >/dev/null 2>&1; then
+        echo "  Daemon Ping: ✅ Responding"
+    else
+        echo "  Daemon Ping: ❌ Not responding"
+    fi
+    
+    # Try to get daemon stats
+    local stats_response
+    stats_response=$(_zsh_ai_ipc_client "stats" 2>/dev/null)
+    if [[ -n "$stats_response" ]]; then
+        echo "  Stats Request: ✅ Success"
+        echo "  Stats Response: $stats_response"
+    else
+        echo "  Stats Request: ❌ Failed"
+    fi
+    
+    echo ""
+    
+    # Error status
+    echo "Error Status:"
+    echo "  Error Count: $_ZSH_AI_ERROR_COUNT"
+    echo "  Fallback Mode: $_ZSH_AI_FALLBACK_MODE"
+    echo "  Recovery Mode: $_ZSH_AI_RECOVERY_MODE"
+    echo "  Last Error: $_ZSH_AI_LAST_ERROR_TYPE"
+    echo "  Restart Count: $_ZSH_AI_DAEMON_RESTART_COUNT"
+    echo ""
+    
+    # Recent errors
+    if [[ ${#_ZSH_AI_ERROR_HISTORY[@]} -gt 0 ]]; then
+        echo "Recent Errors (last 5):"
+        local error_count=${#_ZSH_AI_ERROR_HISTORY[@]}
+        local start_index=$((error_count > 5 ? error_count - 5 : 0))
+        
+        for ((i = start_index; i < error_count; i++)); do
+            local error_entry="${_ZSH_AI_ERROR_HISTORY[$((i + 1))]}"
+            local error_time="${error_entry%:*}"
+            local error_type="${error_entry#*:}"
+            echo "  $(date -d "@$error_time" 2>/dev/null || echo "$error_time"): $error_type"
+        done
+    else
+        echo "Recent Errors: None"
+    fi
+    
+    echo ""
+    
+    # File system status
+    echo "File System:"
+    local log_file="${ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET%.sock}.log"
+    if [[ -f "$log_file" ]]; then
+        local log_size
+        log_size=$(stat -f%z "$log_file" 2>/dev/null || stat -c%s "$log_file" 2>/dev/null || echo "unknown")
+        echo "  Log File: ✅ $log_file ($log_size bytes)"
+    else
+        echo "  Log File: ❌ Not found"
+    fi
+    
+    # Check for other instances
+    echo ""
+    echo "Other Instances:"
+    local other_sockets
+    other_sockets=$(find /tmp -name "zsh-ai-daemon*.sock" -type s 2>/dev/null | grep -v "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" || true)
+    if [[ -n "$other_sockets" ]]; then
+        echo "$other_sockets" | while read -r socket; do
+            if _zsh_ai_is_socket_active "$socket"; then
+                echo "  ✅ Active: $socket"
+            else
+                echo "  ❌ Inactive: $socket"
+            fi
+        done
+    else
+        echo "  None found"
+    fi
+    
+    echo ""
+    echo "=================================="
+    echo "Diagnostics complete."
+}
+
+#
+# Automatic recovery function
+#
+zsh_ai_recover() {
+    echo "🔧 Starting automatic recovery..."
+    
+    # Run diagnostics first
+    local health_status
+    health_status=$(_zsh_ai_comprehensive_health_check 2>/dev/null)
+    
+    if [[ "$health_status" == "HEALTHY" ]]; then
+        echo "✅ System is already healthy, no recovery needed"
+        return 0
+    fi
+    
+    echo "Current status: $health_status"
+    echo ""
+    
+    # Try recovery strategies
+    local recovery_strategies=(
+        "cleanup_stale_instances"
+        "restart_daemon"
+        "rebuild_config"
+        "full_reset"
+    )
+    
+    for strategy in "${recovery_strategies[@]}"; do
+        echo "Trying recovery strategy: $strategy"
+        
+        case "$strategy" in
+            "cleanup_stale_instances")
+                zsh_ai_cleanup_stale_instances
+                ;;
+            "restart_daemon")
+                zsh_ai_restart_daemon
+                ;;
+            "rebuild_config")
+                _zsh_ai_recovery_rebuild_config
+                ;;
+            "full_reset")
+                _zsh_ai_recovery_full_reset
+                ;;
+        esac
+        
+        # Check if recovery was successful
+        sleep 2
+        local new_health_status
+        new_health_status=$(_zsh_ai_comprehensive_health_check 2>/dev/null)
+        
+        if [[ "$new_health_status" == "HEALTHY" ]]; then
+            echo "✅ Recovery successful with strategy: $strategy"
+            return 0
+        fi
+        
+        echo "Strategy $strategy did not fully resolve issues, trying next..."
+        echo ""
+    done
+    
+    echo "❌ All recovery strategies failed"
+    echo "Manual intervention may be required."
+    echo "Run 'zsh_ai_daemon_diagnostics' for detailed information."
+    return 1
+}
+
+#
+# Show daemon instance status summary
+#
+zsh_ai_status() {
+    echo "📊 ZSH AI Daemon Status"
+    echo "======================"
+    
+    # Basic status
+    if [[ "$ZSH_AUTOSUGGEST_AI_ENABLED" == "true" ]]; then
+        echo "AI Strategy: ✅ Enabled"
+    else
+        echo "AI Strategy: ❌ Disabled"
+    fi
+    
+    # Daemon status
+    if [[ -S "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" ]]; then
+        if _zsh_ai_is_socket_active "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET"; then
+            echo "Daemon: ✅ Running and responding"
+        else
+            echo "Daemon: ⚠️  Socket exists but not responding"
+        fi
+    else
+        echo "Daemon: ❌ Not running"
+    fi
+    
+    # Health status
+    local health_status
+    health_status=$(_zsh_ai_comprehensive_health_check 2>/dev/null)
+    case "$health_status" in
+        "HEALTHY")
+            echo "Health: ✅ Healthy"
+            ;;
+        "UNHEALTHY")
+            echo "Health: ❌ Unhealthy"
+            ;;
+        *)
+            echo "Health: ❓ Unknown"
+            ;;
+    esac
+    
+    # Error status
+    if [[ $_ZSH_AI_ERROR_COUNT -gt 0 ]]; then
+        echo "Errors: ⚠️  $_ZSH_AI_ERROR_COUNT recent errors"
+    else
+        echo "Errors: ✅ No recent errors"
+    fi
+    
+    # Fallback mode
+    if [[ "$_ZSH_AI_FALLBACK_MODE" == "true" ]]; then
+        echo "Mode: ⚠️  Fallback mode active"
+    else
+        echo "Mode: ✅ Normal operation"
+    fi
+    
+    echo ""
+    echo "Commands:"
+    echo "  zsh_ai_recover          - Attempt automatic recovery"
+    echo "  zsh_ai_restart_daemon   - Restart daemon with cleanup"
+    echo "  zsh_ai_daemon_diagnostics - Show detailed diagnostics"
+    echo "  zsh_ai_list_instances   - List all daemon instances"
+    echo "  zsh_ai_cleanup_stale_instances - Clean up stale files"
+}

@@ -307,31 +307,299 @@ build_daemon_binary() {
     fi
 }
 
+# Prompt for provider selection
+prompt_provider_selection() {
+    log_info "Configuring AI providers..."
+    echo ""
+    echo "The AI Strategy Module supports multiple AI providers:"
+    echo ""
+    echo "1. OpenAI (GPT-3.5/GPT-4) - Cloud API, excellent quality"
+    echo "2. Ollama - Local/remote, private, free"
+    echo "3. Anthropic Claude - Cloud API, high quality"
+    echo "4. Google Gemini - Cloud API, competitive pricing"
+    echo ""
+    echo "You can configure multiple providers with automatic failover."
+    echo ""
+    
+    # Ask for primary provider
+    echo "Select your primary provider:"
+    echo "1) OpenAI (recommended for cloud)"
+    echo "2) Ollama (recommended for privacy)"
+    echo "3) Anthropic Claude"
+    echo "4) Google Gemini"
+    echo ""
+    read -p "Enter choice (1-4): " -n 1 -r primary_choice
+    echo
+    
+    case $primary_choice in
+        1) PRIMARY_PROVIDER="openai" ;;
+        2) PRIMARY_PROVIDER="ollama" ;;
+        3) PRIMARY_PROVIDER="anthropic" ;;
+        4) PRIMARY_PROVIDER="gemini" ;;
+        *) 
+            log_warning "Invalid choice, defaulting to OpenAI"
+            PRIMARY_PROVIDER="openai"
+            ;;
+    esac
+    
+    log_info "Primary provider set to: $PRIMARY_PROVIDER"
+    
+    # Ask for fallback providers
+    echo ""
+    echo "Select fallback providers (comma-separated, or press Enter for none):"
+    echo "Available: openai, ollama, anthropic, gemini"
+    read -p "Fallback providers: " fallback_input
+    
+    if [[ -n "$fallback_input" ]]; then
+        FALLBACK_PROVIDERS="$fallback_input"
+        log_info "Fallback providers: $FALLBACK_PROVIDERS"
+    else
+        FALLBACK_PROVIDERS=""
+        log_info "No fallback providers configured"
+    fi
+    
+    # Ask about local-only mode
+    echo ""
+    read -p "Enable local-only mode (only use Ollama)? (y/N): " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        LOCAL_ONLY="true"
+        PRIMARY_PROVIDER="ollama"
+        FALLBACK_PROVIDERS=""
+        log_info "Local-only mode enabled - using Ollama only"
+    else
+        LOCAL_ONLY="false"
+    fi
+}
+
+# Validate provider credentials
+validate_provider_credentials() {
+    log_info "Checking provider credentials..."
+    
+    local missing_keys=()
+    local setup_needed=()
+    
+    # Check for required API keys based on selected providers
+    local all_providers="$PRIMARY_PROVIDER"
+    if [[ -n "$FALLBACK_PROVIDERS" ]]; then
+        all_providers="$all_providers,$FALLBACK_PROVIDERS"
+    fi
+    
+    if [[ "$all_providers" =~ "openai" ]] && [[ -z "$OPENAI_API_KEY" ]]; then
+        missing_keys+=("OPENAI_API_KEY")
+        setup_needed+=("OpenAI: Get API key from https://platform.openai.com/api-keys")
+    fi
+    
+    if [[ "$all_providers" =~ "anthropic" ]] && [[ -z "$ANTHROPIC_API_KEY" ]]; then
+        missing_keys+=("ANTHROPIC_API_KEY")
+        setup_needed+=("Anthropic: Get API key from https://console.anthropic.com/")
+    fi
+    
+    if [[ "$all_providers" =~ "gemini" ]] && [[ -z "$GEMINI_API_KEY" ]]; then
+        missing_keys+=("GEMINI_API_KEY")
+        setup_needed+=("Gemini: Get API key from https://makersuite.google.com/app/apikey")
+    fi
+    
+    if [[ "$all_providers" =~ "ollama" ]]; then
+        # Check if Ollama is available
+        if ! command -v ollama &> /dev/null; then
+            if [[ "$PRIMARY_PROVIDER" == "ollama" ]]; then
+                log_warning "Ollama not found in PATH"
+                echo ""
+                echo "To use Ollama, please install it first:"
+                echo "  curl -fsSL https://ollama.ai/install.sh | sh"
+                echo "  ollama pull codellama:7b"
+                echo ""
+                read -p "Continue without Ollama? (y/N): " -n 1 -r
+                echo
+                if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+                    exit 1
+                fi
+            else
+                setup_needed+=("Ollama: Install with 'curl -fsSL https://ollama.ai/install.sh | sh'")
+            fi
+        else
+            # Check if a suitable model is available
+            if ! ollama list | grep -q "codellama\|llama2\|mistral\|phi" 2>/dev/null; then
+                setup_needed+=("Ollama: Pull a model with 'ollama pull codellama:7b'")
+            fi
+        fi
+    fi
+    
+    if [[ ${#missing_keys[@]} -gt 0 ]] || [[ ${#setup_needed[@]} -gt 0 ]]; then
+        if [[ ${#missing_keys[@]} -gt 0 ]]; then
+            log_warning "Missing API keys for selected providers: ${missing_keys[*]}"
+        fi
+        
+        if [[ ${#setup_needed[@]} -gt 0 ]]; then
+            echo ""
+            echo "Provider setup needed:"
+            for setup in "${setup_needed[@]}"; do
+                echo "  - $setup"
+            done
+        fi
+        
+        echo ""
+        echo "You can set these environment variables now or configure them later:"
+        for key in "${missing_keys[@]}"; do
+            echo "  export $key=\"your-api-key-here\""
+        done
+        echo ""
+        echo "Or add them to the configuration file after installation."
+        echo ""
+        read -p "Continue installation? (y/N): " -n 1 -r
+        echo
+        if [[ ! $REPLY =~ ^[Yy]$ ]]; then
+            exit 1
+        fi
+    else
+        log_success "Provider credentials and setup validated"
+    fi
+}
+
+# Create provider-specific configuration helpers
+create_provider_helpers() {
+    log_info "Creating provider setup helpers..."
+    
+    local helpers_dir="$USER_CONFIG_DIR/helpers"
+    mkdir -p "$helpers_dir"
+    
+    # Create OpenAI setup helper
+    cat > "$helpers_dir/setup-openai.sh" << 'EOF'
+#!/bin/bash
+# OpenAI Provider Setup Helper
+
+echo "OpenAI Provider Setup"
+echo "===================="
+echo ""
+echo "1. Visit: https://platform.openai.com/api-keys"
+echo "2. Create a new API key"
+echo "3. Copy the key and run:"
+echo "   export OPENAI_API_KEY=\"sk-your-key-here\""
+echo ""
+echo "4. Test the setup:"
+echo "   zsh_ai_test_provider openai"
+echo ""
+echo "Available models:"
+echo "  - gpt-3.5-turbo (recommended, fast and cost-effective)"
+echo "  - gpt-4 (higher quality, more expensive)"
+echo "  - gpt-4-turbo (latest GPT-4 with better performance)"
+EOF
+    
+    # Create Ollama setup helper
+    cat > "$helpers_dir/setup-ollama.sh" << 'EOF'
+#!/bin/bash
+# Ollama Provider Setup Helper
+
+echo "Ollama Provider Setup"
+echo "===================="
+echo ""
+echo "1. Install Ollama:"
+echo "   curl -fsSL https://ollama.ai/install.sh | sh"
+echo ""
+echo "2. Pull a recommended model:"
+echo "   ollama pull codellama:7b    # Best for code"
+echo "   ollama pull llama2:7b       # Good general purpose"
+echo "   ollama pull mistral:7b      # Fast and efficient"
+echo "   ollama pull phi:2.7b        # Lightweight"
+echo ""
+echo "3. Test the setup:"
+echo "   zsh_ai_test_provider ollama"
+echo ""
+echo "For remote Ollama:"
+echo "  Edit config.toml and change base_url to your server"
+echo "  Set is_local = false"
+EOF
+    
+    # Create Anthropic setup helper
+    cat > "$helpers_dir/setup-anthropic.sh" << 'EOF'
+#!/bin/bash
+# Anthropic Provider Setup Helper
+
+echo "Anthropic Provider Setup"
+echo "======================="
+echo ""
+echo "1. Visit: https://console.anthropic.com/"
+echo "2. Create an account and get billing set up"
+echo "3. Generate an API key"
+echo "4. Copy the key and run:"
+echo "   export ANTHROPIC_API_KEY=\"sk-ant-your-key-here\""
+echo ""
+echo "5. Test the setup:"
+echo "   zsh_ai_test_provider anthropic"
+echo ""
+echo "Available models:"
+echo "  - claude-3-haiku-20240307 (fastest, most cost-effective)"
+echo "  - claude-3-sonnet-20240229 (balanced performance and cost)"
+echo "  - claude-3-opus-20240229 (highest quality, most expensive)"
+EOF
+    
+    # Create Gemini setup helper
+    cat > "$helpers_dir/setup-gemini.sh" << 'EOF'
+#!/bin/bash
+# Gemini Provider Setup Helper
+
+echo "Gemini Provider Setup"
+echo "==================="
+echo ""
+echo "1. Visit: https://makersuite.google.com/app/apikey"
+echo "2. Create a new API key"
+echo "3. Copy the key and run:"
+echo "   export GEMINI_API_KEY=\"AIza-your-key-here\""
+echo ""
+echo "4. Test the setup:"
+echo "   zsh_ai_test_provider gemini"
+echo ""
+echo "Available models:"
+echo "  - gemini-pro (high-quality text generation)"
+echo "  - gemini-pro-vision (multimodal - text + images)"
+EOF
+    
+    # Make helpers executable
+    chmod +x "$helpers_dir"/*.sh
+    
+    log_success "Provider setup helpers created in $helpers_dir"
+}
+
 # Create default configuration
 create_default_configuration() {
-    log_info "Setting up configuration..."
+    log_info "Setting up multi-provider configuration..."
     
     local config_file="$USER_CONFIG_DIR/config.toml"
     
     # Create default configuration if it doesn't exist
     if [[ ! -f "$config_file" ]]; then
-        cat > "$config_file" << 'EOF'
+        cat > "$config_file" << EOF
 # AI Strategy Module Configuration
-# Shell-only installation with user-space daemon management
+# Multi-provider support with shell-only installation
 
-[openai]
-# Your OpenAI API key (required)
-api_key = ""
-# OpenAI API base URL
+[providers]
+primary = "$PRIMARY_PROVIDER"
+fallback = [$(echo "$FALLBACK_PROVIDERS" | sed 's/,/", "/g' | sed 's/^/"/;s/$/"/')]
+local_only = $LOCAL_ONLY
+
+[providers.openai]
+api_key = "${OPENAI_API_KEY:-}"
 base_url = "https://api.openai.com/v1"
-# Model to use for completions
 model = "gpt-3.5-turbo"
-# Maximum tokens per request
 max_tokens = 100
-# Temperature for randomness (0.0 to 1.0)
 temperature = 0.3
-# Request timeout in seconds
-timeout_secs = 10
+
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"
+is_local = true
+timeout = 30
+
+[providers.anthropic]
+api_key = "${ANTHROPIC_API_KEY:-}"
+model = "claude-3-haiku-20240307"
+max_tokens = 100
+
+[providers.gemini]
+api_key = "${GEMINI_API_KEY:-}"
+model = "gemini-pro"
+max_tokens = 100
 
 [cache]
 # Maximum cache size in MB
@@ -366,7 +634,7 @@ EOF
         
         # Set appropriate permissions
         chmod 600 "$config_file"
-        log_success "Created default configuration at $config_file"
+        log_success "Created multi-provider configuration at $config_file"
     else
         log_info "Configuration file already exists at $config_file"
     fi
@@ -417,6 +685,11 @@ export ZSH_AUTOSUGGEST_AI_DAEMON_AUTO_START=true
 export ZSH_AUTOSUGGEST_AI_DAEMON_MONITOR_ENABLED=true
 export ZSH_AUTOSUGGEST_AI_AUTO_INSTALL=true
 export ZSH_AUTOSUGGEST_AI_AUTO_PATH_MANAGEMENT=true
+
+# Multi-provider configuration
+export ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER="$PRIMARY_PROVIDER"
+export ZSH_AUTOSUGGEST_AI_FALLBACK_PROVIDERS="$FALLBACK_PROVIDERS"
+export ZSH_AUTOSUGGEST_AI_LOCAL_ONLY=$LOCAL_ONLY
 
 # User-space installation directories
 export ZSH_AUTOSUGGEST_AI_USER_INSTALL_DIR="$USER_INSTALL_DIR"
@@ -488,9 +761,17 @@ print_post_install_instructions() {
     echo ""
     echo "Next steps:"
     echo ""
-    echo "1. Configure your OpenAI API key:"
+    echo "1. Configure your AI provider credentials (if not already set):"
     echo "   Edit: $USER_CONFIG_DIR/config.toml"
-    echo "   Add your API key to the 'api_key' field"
+    echo "   Add your API keys for the providers you selected"
+    echo ""
+    echo "   Primary provider: $PRIMARY_PROVIDER"
+    if [[ -n "$FALLBACK_PROVIDERS" ]]; then
+        echo "   Fallback providers: $FALLBACK_PROVIDERS"
+    fi
+    if [[ "$LOCAL_ONLY" == "true" ]]; then
+        echo "   Local-only mode: enabled (using Ollama only)"
+    fi
     echo ""
     echo "2. Restart your shell or run:"
     echo "   source ~/.zshrc"
@@ -507,15 +788,35 @@ print_post_install_instructions() {
     echo "  - Daemon binary: $USER_INSTALL_DIR/$DAEMON_BINARY"
     echo ""
     echo "Features enabled:"
+    echo "  ✓ Multi-provider AI support ($PRIMARY_PROVIDER primary)"
+    echo "  ✓ Automatic provider failover"
     echo "  ✓ Automatic daemon startup/shutdown"
     echo "  ✓ Background daemon monitoring"
     echo "  ✓ Multi-session daemon sharing"
     echo "  ✓ Orphaned process cleanup"
     echo "  ✓ User-space installation (no root required)"
     echo ""
+    echo "Provider-specific setup:"
+    if [[ "$PRIMARY_PROVIDER" == "ollama" ]] || [[ "$FALLBACK_PROVIDERS" =~ "ollama" ]]; then
+        echo "  - Install Ollama: curl -fsSL https://ollama.ai/install.sh | sh"
+        echo "  - Pull model: ollama pull codellama:7b"
+    fi
+    if [[ "$PRIMARY_PROVIDER" == "openai" ]] || [[ "$FALLBACK_PROVIDERS" =~ "openai" ]]; then
+        echo "  - Get OpenAI API key: https://platform.openai.com/api-keys"
+    fi
+    if [[ "$PRIMARY_PROVIDER" == "anthropic" ]] || [[ "$FALLBACK_PROVIDERS" =~ "anthropic" ]]; then
+        echo "  - Get Anthropic API key: https://console.anthropic.com/"
+    fi
+    if [[ "$PRIMARY_PROVIDER" == "gemini" ]] || [[ "$FALLBACK_PROVIDERS" =~ "gemini" ]]; then
+        echo "  - Get Gemini API key: https://makersuite.google.com/app/apikey"
+    fi
+    echo ""
     echo "For troubleshooting:"
+    echo "  - Check system status: zsh_ai_status"
+    echo "  - List providers: zsh_ai_list_providers"
+    echo "  - Test providers: zsh_ai_test_provider <name>"
+    echo "  - Switch provider: zsh_ai_switch_provider <name>"
     echo "  - Enable debug mode: export ZSH_AUTOSUGGEST_AI_DEBUG=true"
-    echo "  - Check daemon status: zsh_ai_status"
     echo "  - Manual recovery: zsh_ai_recover"
     echo "  - View logs: tail -f ~/.cache/zsh-ai-daemon/daemon.log"
 }
@@ -596,11 +897,16 @@ main() {
     create_user_directories
     setup_user_path
     
+    # Provider configuration
+    prompt_provider_selection
+    validate_provider_credentials
+    
     if [[ "$skip_build" == "false" ]]; then
         build_daemon_binary
     fi
     
     create_default_configuration
+    create_provider_helpers
     install_shell_integration
     
     if verify_installation; then

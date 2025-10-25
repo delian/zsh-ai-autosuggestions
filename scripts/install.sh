@@ -218,26 +218,106 @@ setup_configuration() {
     log_success "Configuration permissions set (600)"
 }
 
+# Prompt for provider selection
+prompt_provider_selection() {
+    log_info "Configuring AI providers..."
+    echo ""
+    echo "The AI Strategy Module supports multiple AI providers:"
+    echo ""
+    echo "1. OpenAI (GPT-3.5/GPT-4) - Cloud API, excellent quality"
+    echo "2. Ollama - Local/remote, private, free"
+    echo "3. Anthropic Claude - Cloud API, high quality"
+    echo "4. Google Gemini - Cloud API, competitive pricing"
+    echo ""
+    echo "You can configure multiple providers with automatic failover."
+    echo ""
+    
+    # Ask for primary provider
+    echo "Select your primary provider:"
+    echo "1) OpenAI (recommended for cloud)"
+    echo "2) Ollama (recommended for privacy)"
+    echo "3) Anthropic Claude"
+    echo "4) Google Gemini"
+    echo ""
+    read -p "Enter choice (1-4): " -n 1 -r primary_choice
+    echo
+    
+    case $primary_choice in
+        1) PRIMARY_PROVIDER="openai" ;;
+        2) PRIMARY_PROVIDER="ollama" ;;
+        3) PRIMARY_PROVIDER="anthropic" ;;
+        4) PRIMARY_PROVIDER="gemini" ;;
+        *) 
+            log_warning "Invalid choice, defaulting to OpenAI"
+            PRIMARY_PROVIDER="openai"
+            ;;
+    esac
+    
+    log_info "Primary provider set to: $PRIMARY_PROVIDER"
+    
+    # Ask for fallback providers
+    echo ""
+    echo "Select fallback providers (comma-separated, or press Enter for none):"
+    echo "Available: openai, ollama, anthropic, gemini"
+    read -p "Fallback providers: " fallback_input
+    
+    if [[ -n "$fallback_input" ]]; then
+        FALLBACK_PROVIDERS="$fallback_input"
+        log_info "Fallback providers: $FALLBACK_PROVIDERS"
+    else
+        FALLBACK_PROVIDERS=""
+        log_info "No fallback providers configured"
+    fi
+    
+    # Ask about local-only mode
+    echo ""
+    read -p "Enable local-only mode (only use Ollama)? (y/N): " -n 1 -r
+    echo
+    if [[ $REPLY =~ ^[Yy]$ ]]; then
+        LOCAL_ONLY="true"
+        PRIMARY_PROVIDER="ollama"
+        FALLBACK_PROVIDERS=""
+        log_info "Local-only mode enabled - using Ollama only"
+    else
+        LOCAL_ONLY="false"
+    fi
+}
+
 # Create minimal configuration file
 create_minimal_config() {
     local config_file="$1"
     
-    cat > "$config_file" << 'EOF'
+    cat > "$config_file" << EOF
 # AI Strategy Module Configuration
+# Multi-provider support
 
-[openai]
-# Your OpenAI API key (required)
-api_key = ""
-# OpenAI API base URL
+[providers]
+primary = "$PRIMARY_PROVIDER"
+fallback = [$(echo "$FALLBACK_PROVIDERS" | sed 's/,/", "/g' | sed 's/^/"/;s/$/"/')]
+local_only = $LOCAL_ONLY
+
+[providers.openai]
+api_key = "${OPENAI_API_KEY:-}"
 base_url = "https://api.openai.com/v1"
-# Model to use for completions
 model = "gpt-3.5-turbo"
-# Maximum tokens per request
 max_tokens = 100
-# Temperature for randomness (0.0 to 1.0)
 temperature = 0.3
-# Request timeout in seconds
-timeout_secs = 10
+
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"
+is_local = true
+timeout = 30
+
+[providers.anthropic]
+api_key = "${ANTHROPIC_API_KEY:-}"
+model = "claude-3-haiku-20240307"
+max_tokens = 100
+
+[providers.gemini]
+api_key = "${GEMINI_API_KEY:-}"
+model = "gemini-pro"
+max_tokens = 100
 
 [cache]
 # Maximum cache size in MB
@@ -305,6 +385,11 @@ source "$strategy_path"
 export ZSH_AUTOSUGGEST_AI_ENABLED=true
 export ZSH_AUTOSUGGEST_AI_PRIORITY=1
 export ZSH_AUTOSUGGEST_AI_TIMEOUT=2
+
+# Multi-provider configuration
+export ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER="$PRIMARY_PROVIDER"
+export ZSH_AUTOSUGGEST_AI_FALLBACK_PROVIDERS="$FALLBACK_PROVIDERS"
+export ZSH_AUTOSUGGEST_AI_LOCAL_ONLY=$LOCAL_ONLY
 
 # Add AI strategy to suggestion strategies
 # Note: Modify this line to change strategy priority
@@ -420,9 +505,17 @@ print_post_install_instructions() {
     echo ""
     echo "Next steps:"
     echo ""
-    echo "1. Configure your OpenAI API key:"
+    echo "1. Configure your AI provider credentials:"
     echo "   Edit: $CONFIG_DIR/config.toml"
-    echo "   Add your API key to the 'api_key' field"
+    echo "   Add your API keys for the providers you selected"
+    echo ""
+    echo "   Primary provider: $PRIMARY_PROVIDER"
+    if [[ -n "$FALLBACK_PROVIDERS" ]]; then
+        echo "   Fallback providers: $FALLBACK_PROVIDERS"
+    fi
+    if [[ "$LOCAL_ONLY" == "true" ]]; then
+        echo "   Local-only mode: enabled (using Ollama only)"
+    fi
     echo ""
     echo "2. Restart your shell or run:"
     echo "   source ~/.zshrc"
@@ -494,6 +587,9 @@ main() {
     check_root
     check_prerequisites
     check_zsh_autosuggestions
+    
+    # Provider configuration
+    prompt_provider_selection
     
     if [[ "$skip_build" == "false" ]]; then
         build_daemon

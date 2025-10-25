@@ -5,7 +5,9 @@ use std::time::{Duration, Instant, SystemTime};
 use tokio::signal;
 use tracing::{info, error, warn, debug};
 use zsh_ai_daemon::config::Config;
+use zsh_ai_daemon::instance_manager::InstanceManager;
 use zsh_ai_daemon::ipc::IpcServer;
+use zsh_ai_daemon::logging::DaemonLogger;
 use zsh_ai_daemon::types::{DaemonRequest, DaemonResponse, DaemonError};
 use zsh_ai_daemon::api::OpenAIClient;
 use zsh_ai_daemon::cache::CacheManager;
@@ -58,6 +60,23 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Override socket path from CLI if provided
     let socket_path = cli.socket.unwrap_or(config.ipc.socket_path.clone());
     
+    // Initialize logging system
+    let log_path = socket_path.with_extension("log");
+    let daemon_logger = DaemonLogger::new(&log_path, 50, 5) // 50MB max, 5 files
+        .map_err(|e| Box::new(e) as Box<dyn std::error::Error>)?;
+    
+    // Initialize instance manager with logging and acquire lock
+    let mut instance_manager = InstanceManager::new_with_logger(&socket_path, daemon_logger.clone());
+    match instance_manager.acquire_lock() {
+        Ok(_) => {
+            info!("Successfully acquired daemon instance lock");
+        }
+        Err(e) => {
+            error!("Failed to acquire daemon instance lock: {}", e);
+            return Err(e.into());
+        }
+    }
+    
     // Initialize daemon server
     // Clone config for IPC server configuration
     let ipc_config = config.clone();
@@ -79,11 +98,15 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         info!("Received shutdown signal");
     };
     
-    // Start periodic cache cleanup and optimization
+    // Start periodic cache cleanup and optimization with heartbeat updates
     let daemon_cleanup = Arc::clone(&daemon);
+    let instance_manager_heartbeat = std::sync::Arc::new(std::sync::Mutex::new(instance_manager));
+    let instance_manager_clone = Arc::clone(&instance_manager_heartbeat);
+    
     let cleanup_task = tokio::spawn(async move {
         let mut cleanup_interval = tokio::time::interval(std::time::Duration::from_secs(300)); // 5 minutes
         let mut optimization_interval = tokio::time::interval(std::time::Duration::from_secs(900)); // 15 minutes
+        let mut heartbeat_interval = tokio::time::interval(std::time::Duration::from_secs(60)); // 1 minute
         
         loop {
             tokio::select! {
@@ -111,13 +134,21 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                 }
+                _ = heartbeat_interval.tick() => {
+                    // Update instance lock heartbeat
+                    if let Ok(instance_manager) = instance_manager_clone.lock() {
+                        if let Err(e) = instance_manager.update_heartbeat() {
+                            warn!("Failed to update instance lock heartbeat: {}", e);
+                        }
+                    }
+                }
             }
         }
     });
     
     // Main server loop
     tokio::select! {
-        result = run_server(ipc_server, daemon) => {
+        result = run_server(ipc_server, daemon, Some(daemon_logger.clone())) => {
             match result {
                 Ok(_) => info!("Server stopped normally"),
                 Err(e) => error!("Server stopped with error: {}", e),
@@ -130,6 +161,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     
     // Cancel cleanup task
     cleanup_task.abort();
+    
+    // Release instance lock
+    if let Ok(mut instance_manager) = instance_manager_heartbeat.lock() {
+        if let Err(e) = instance_manager.release_lock() {
+            error!("Failed to release instance lock during shutdown: {}", e);
+        }
+    }
     
     Ok(())
 }
@@ -424,53 +462,105 @@ impl DaemonServer {
     }
 }
 
-/// Run the main server loop with enhanced error handling
+/// Run the main server loop with enhanced error handling and connection queuing
 async fn run_server(
     ipc_server: IpcServer,
     daemon: Arc<DaemonServer>,
+    logger: Option<DaemonLogger>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let connection_count = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     let mut consecutive_errors = 0u32;
     let max_consecutive_errors = 10;
     
+    // Get connection health for monitoring
+    let health_check_interval = tokio::time::interval(std::time::Duration::from_secs(30));
+    tokio::pin!(health_check_interval);
+    
     loop {
-        match ipc_server.accept().await {
-            Ok(stream) => {
-                consecutive_errors = 0; // Reset error count on successful accept
-                let daemon_clone = Arc::clone(&daemon);
-                let connection_count_clone = Arc::clone(&connection_count);
-                
-                // Spawn a task to handle this connection
-                tokio::spawn(async move {
-                    if let Err(e) = zsh_ai_daemon::ipc::handle_connection(
-                        stream,
-                        |request| {
-                            // Convert async handler to sync for compatibility
-                            tokio::task::block_in_place(|| {
-                                tokio::runtime::Handle::current().block_on(
-                                    daemon_clone.handle_request(request)
-                                )
-                            })
-                        },
-                        connection_count_clone,
-                        std::time::Duration::from_secs(30),
-                    ).await {
-                        error!("Connection handling error: {}", e);
+        tokio::select! {
+            // Handle new connections
+            accept_result = ipc_server.accept() => {
+                match accept_result {
+                    Ok(stream) => {
+                        consecutive_errors = 0; // Reset error count on successful accept
+                        let daemon_clone = Arc::clone(&daemon);
+                        let connection_count_clone = Arc::clone(&connection_count);
+                        let logger_clone = logger.clone();
+                        
+                        // Spawn a task to handle this connection
+                        tokio::spawn(async move {
+                            if let Err(e) = zsh_ai_daemon::ipc::handle_connection_with_logger(
+                                stream,
+                                |request| {
+                                    // Convert async handler to sync for compatibility
+                                    tokio::task::block_in_place(|| {
+                                        tokio::runtime::Handle::current().block_on(
+                                            daemon_clone.handle_request(request)
+                                        )
+                                    })
+                                },
+                                connection_count_clone,
+                                std::time::Duration::from_secs(30),
+                                logger_clone,
+                            ).await {
+                                error!("Connection handling error: {}", e);
+                            }
+                        });
                     }
-                });
+                    Err(e) => {
+                        consecutive_errors += 1;
+                        
+                        // Don't treat connection limit errors as fatal
+                        if e.to_string().contains("Connection limit reached") {
+                            debug!("Connection queued due to capacity limit");
+                            consecutive_errors = 0; // Reset since this is expected behavior
+                        } else {
+                            error!("Failed to accept connection (error #{}/{}): {}", 
+                                   consecutive_errors, max_consecutive_errors, e);
+                            
+                            if consecutive_errors >= max_consecutive_errors {
+                                error!("Too many consecutive connection errors, shutting down server");
+                                break;
+                            }
+                            
+                            // Brief delay before retrying to avoid tight error loop
+                            tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                        }
+                    }
+                }
             }
-            Err(e) => {
-                consecutive_errors += 1;
-                error!("Failed to accept connection (error #{}/{}): {}", 
-                       consecutive_errors, max_consecutive_errors, e);
-                
-                if consecutive_errors >= max_consecutive_errors {
-                    error!("Too many consecutive connection errors, shutting down server");
-                    break;
+            
+            // Periodic health monitoring and metrics logging
+            _ = health_check_interval.tick() => {
+                let health = ipc_server.get_connection_health();
+                if health.queued_connections > 0 {
+                    info!("Connection status: {} active, {} queued", 
+                          health.active_connections, health.queued_connections);
                 }
                 
-                // Brief delay before retrying to avoid tight error loop
-                tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+                // Log warning if queue is getting large
+                if health.current_queue_depth > 10 {
+                    warn!("Large connection queue detected: {} connections waiting", 
+                          health.current_queue_depth);
+                }
+                
+                // Log detailed metrics if logger is available
+                if let Some(ref logger) = logger {
+                    if let Ok(connection_metrics) = logger.get_connection_metrics() {
+                        debug!("Connection metrics: total={}, active={}, failed={}, avg_duration={:?}",
+                               connection_metrics.total_connections,
+                               connection_metrics.active_connections,
+                               connection_metrics.failed_connections,
+                               connection_metrics.average_connection_duration);
+                    }
+                    
+                    if let Ok(instance_metrics) = logger.get_instance_metrics() {
+                        debug!("Instance metrics: uptime={:?}, heartbeats={}, failures={}",
+                               instance_metrics.current_uptime,
+                               instance_metrics.heartbeat_updates,
+                               instance_metrics.heartbeat_failures);
+                    }
+                }
             }
         }
     }

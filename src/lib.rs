@@ -1,7 +1,9 @@
 pub mod api;
 pub mod cache;
 pub mod config;
+pub mod instance_manager;
 pub mod ipc;
+pub mod logging;
 pub mod privacy;
 pub mod providers;
 pub mod types;

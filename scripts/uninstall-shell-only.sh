@@ -51,7 +51,8 @@ print_banner() {
 confirm_uninstall() {
     echo "This will remove:"
     echo "  - Daemon binary: $USER_INSTALL_DIR/$DAEMON_BINARY"
-    echo "  - Configuration: $USER_CONFIG_DIR"
+    echo "  - Multi-provider configuration: $USER_CONFIG_DIR"
+    echo "  - Provider setup helpers: $USER_CONFIG_DIR/helpers"
     echo "  - Cache data: ~/.cache/zsh-ai-daemon"
     echo "  - Shell integration from $ZSH_CONFIG"
     echo "  - PATH modifications"

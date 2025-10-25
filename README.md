@@ -5,14 +5,16 @@
 [![Rust Version](https://img.shields.io/badge/rust-1.70+-blue.svg)](https://www.rust-lang.org)
 [![ZSH Version](https://img.shields.io/badge/zsh-5.0+-blue.svg)](https://www.zsh.org)
 
-An AI-powered extension for the popular [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions) plugin that provides intelligent command completion using OpenAI's GPT models. This project implements a high-performance Rust daemon with comprehensive error recovery, intelligent caching, and seamless integration with existing shell workflows.
+An AI-powered extension for the popular [zsh-autosuggestions](https://github.com/zsh-users/zsh-autosuggestions) plugin that provides intelligent command completion using multiple AI providers including **OpenAI GPT**, **Ollama** (local/remote), **Anthropic Claude**, and **Google Gemini**. This project implements a high-performance Rust daemon with comprehensive error recovery, intelligent caching, provider failover, and seamless integration with existing shell workflows.
 
 ## Table of Contents
 
 - [Features](#features)
+- [AI Providers](#ai-providers)
 - [Quick Start](#quick-start)
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [Multi-Provider Setup](#multi-provider-setup)
 - [Usage](#usage)
 - [Testing](#testing)
 - [Development](#development)
@@ -25,10 +27,12 @@ An AI-powered extension for the popular [zsh-autosuggestions](https://github.com
 ## Features
 
 ### Core Functionality
-- **AI-Powered Suggestions**: Context-aware command completions using OpenAI GPT-3.5-turbo/GPT-4
+- **Multi-Provider AI Support**: Choose from OpenAI GPT, Ollama (local/remote), Anthropic Claude, and Google Gemini
+- **Intelligent Provider Failover**: Automatic switching between providers with health monitoring and recovery
+- **Local AI Support**: Use Ollama for completely private, offline AI suggestions without external API calls
 - **Seamless Integration**: Works alongside existing zsh-autosuggestions strategies without breaking existing functionality
 - **Intelligent Context Collection**: Analyzes command history, working directory, git status, and environment variables
-- **Real-time Streaming**: Progressive suggestion display as tokens arrive from the API
+- **Real-time Streaming**: Progressive suggestion display as tokens arrive from supported providers
 
 ### Performance & Reliability
 - **High-Performance Rust Daemon**: Asynchronous processing with connection pooling and request batching
@@ -49,19 +53,117 @@ An AI-powered extension for the popular [zsh-autosuggestions](https://github.com
 - **Intelligent Recovery**: Multi-strategy automated recovery without external services
 - **Zero-Configuration Setup**: Works out-of-the-box with sensible defaults
 
+## AI Providers
+
+The AI Strategy Module supports multiple AI providers, allowing you to choose the best option for your needs, privacy requirements, and cost considerations.
+
+### Supported Providers
+
+| Provider | Type | Privacy | Cost | Performance | Models |
+|----------|------|---------|------|-------------|--------|
+| **OpenAI** | Cloud API | External | Pay-per-use | Excellent | GPT-3.5-turbo, GPT-4, GPT-4-turbo |
+| **Ollama** | Local/Remote | Private | Free | Good | Llama2, CodeLlama, Mistral, Phi, etc. |
+| **Anthropic** | Cloud API | External | Pay-per-use | Excellent | Claude-3-haiku, Claude-3-sonnet, Claude-3-opus |
+| **Google Gemini** | Cloud API | External | Pay-per-use | Excellent | Gemini-pro, Gemini-pro-vision |
+
+### Provider Comparison
+
+#### OpenAI (Recommended for Cloud)
+- ✅ **Excellent code completion quality**
+- ✅ **Fast response times**
+- ✅ **Streaming support**
+- ✅ **Multiple model options**
+- ❌ **Requires API key and billing**
+- ❌ **Data sent to external service**
+
+#### Ollama (Recommended for Privacy)
+- ✅ **Completely private and offline**
+- ✅ **No API costs**
+- ✅ **Local and remote instances supported**
+- ✅ **Multiple open-source models**
+- ❌ **Requires local setup or remote server**
+- ❌ **Generally slower than cloud APIs**
+
+#### Anthropic Claude
+- ✅ **High-quality responses**
+- ✅ **Good at understanding context**
+- ✅ **Streaming support**
+- ❌ **Requires API key and billing**
+- ❌ **Data sent to external service**
+
+#### Google Gemini
+- ✅ **Fast and accurate**
+- ✅ **Competitive pricing**
+- ✅ **Good code understanding**
+- ❌ **Requires API key and billing**
+- ❌ **Data sent to external service**
+
+### Provider Selection Guide
+
+**Choose OpenAI if:**
+- You want the best overall performance
+- You're comfortable with cloud APIs
+- You need reliable streaming responses
+- Cost is not a primary concern
+
+**Choose Ollama if:**
+- Privacy is your top priority
+- You want to avoid API costs
+- You have local compute resources
+- You prefer open-source models
+
+**Choose Anthropic if:**
+- You want high-quality contextual understanding
+- You prefer Claude's response style
+- You're already using Anthropic services
+
+**Choose Gemini if:**
+- You want competitive performance at lower cost
+- You're already in the Google ecosystem
+- You need fast response times
+
+### Multi-Provider Configuration
+
+You can configure multiple providers simultaneously with automatic failover:
+
+```toml
+[providers]
+primary = "openai"           # Primary provider
+fallback = ["ollama", "anthropic"]  # Fallback order
+local_only = false          # Set to true to only use local providers
+
+[providers.openai]
+api_key = "sk-..."
+model = "gpt-3.5-turbo"
+
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"
+is_local = true
+
+[providers.anthropic]
+api_key = "sk-ant-..."
+model = "claude-3-haiku-20240307"
+
+[providers.gemini]
+api_key = "AIza..."
+model = "gemini-pro"
+```
+
 ## Architecture
 
 The system uses a modular architecture with two main components working together:
 
 ### 1. Rust Daemon (`zsh-ai-daemon`)
 High-performance backend service that handles:
-- **OpenAI API Communication**: Streaming responses, connection pooling, and request batching
-- **Intelligent Caching**: LRU cache with TTL, context-aware invalidation, and cache warming
+- **Multi-Provider API Communication**: Support for OpenAI, Ollama, Anthropic, and Gemini with streaming responses
+- **Provider Management**: Automatic failover, health monitoring, and load balancing across providers
+- **Intelligent Caching**: LRU cache with TTL, context-aware invalidation, and provider-specific caching
 - **IPC Server**: Unix socket communication with connection limits and timeout handling
-- **Configuration Management**: Runtime updates, validation, and migration support
-- **Error Handling**: Circuit breaker pattern, retry logic, and failure classification
-- **Performance Monitoring**: Resource usage tracking and automatic optimization
-- **Security**: API key management, request validation, and privacy controls
+- **Configuration Management**: Runtime updates, validation, and migration support for multi-provider configs
+- **Error Handling**: Circuit breaker pattern, retry logic, and provider-specific failure classification
+- **Performance Monitoring**: Resource usage tracking and per-provider performance metrics
+- **Security**: Multi-provider API key management, request validation, and privacy controls
 
 ### 2. Shell Integration (`zsh-ai-strategy.zsh`)
 ZSH plugin that provides:
@@ -79,9 +181,11 @@ ZSH plugin that provides:
 
 ### Data Flow
 ```
-User Input → Context Collection → Cache Check → API Request (if needed) → Response Processing → Suggestion Display
-     ↓              ↓                ↓              ↓                    ↓                ↓
-Shell Plugin → Context Builder → Daemon Cache → OpenAI API → Response Parser → zsh-autosuggestions
+User Input → Context Collection → Cache Check → Provider Selection → API Request → Response Processing → Suggestion Display
+     ↓              ↓                ↓              ↓                ↓              ↓                ↓
+Shell Plugin → Context Builder → Daemon Cache → Provider Manager → AI Provider → Response Parser → zsh-autosuggestions
+                                                        ↓
+                                            (OpenAI/Ollama/Anthropic/Gemini)
 ```
 
 ## Quick Start
@@ -92,7 +196,11 @@ Shell Plugin → Context Builder → Daemon Cache → OpenAI API → Response Pa
 - **Shell**: Zsh 5.0+ (zsh-autosuggestions will be installed automatically if needed)
 - **Dependencies**: `jq` (JSON processor), `nc` (netcat)
 - **Build Tools**: Rust toolchain 1.70+ (optional - for building from source)
-- **API Access**: OpenAI API key with billing enabled
+- **API Access**: At least one of:
+  - OpenAI API key with billing enabled
+  - Local Ollama installation or remote Ollama server
+  - Anthropic API key with billing enabled  
+  - Google Gemini API key with billing enabled
 - **Privileges**: No root access required - installs entirely in user space
 
 ### Installation
@@ -168,10 +276,21 @@ cd ai-zsh-autosuggestions
 
 ### Configuration
 
-1. **Set OpenAI API Key**:
+1. **Set API Keys** (choose one or more providers):
    ```bash
    # Add to ~/.zshrc or ~/.zshenv
+   
+   # OpenAI (recommended for cloud)
    export OPENAI_API_KEY="sk-your-api-key-here"
+   
+   # Anthropic Claude
+   export ANTHROPIC_API_KEY="sk-ant-your-api-key-here"
+   
+   # Google Gemini
+   export GEMINI_API_KEY="AIza-your-api-key-here"
+   
+   # Ollama (local - no API key needed)
+   # Just install Ollama: curl -fsSL https://ollama.ai/install.sh | sh
    ```
 
 2. **Configure Strategy** (add to ~/.zshrc):
@@ -182,6 +301,10 @@ cd ai-zsh-autosuggestions
    # Set strategy priority (AI first, then fallbacks)
    export ZSH_AUTOSUGGEST_STRATEGY=(ai history completion)
    
+   # Optional: Configure provider preferences
+   export ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER="openai"
+   export ZSH_AUTOSUGGEST_AI_FALLBACK_PROVIDERS="ollama,anthropic"
+   
    # Optional: Configure behavior
    export ZSH_AUTOSUGGEST_AI_TIMEOUT=2
    export ZSH_AUTOSUGGEST_AI_FALLBACK_ON_ERROR=true
@@ -191,7 +314,7 @@ cd ai-zsh-autosuggestions
    ```bash
    mkdir -p ~/.config/zsh-ai-daemon
    cp config.example.toml ~/.config/zsh-ai-daemon/config.toml
-   # Edit configuration as needed
+   # Edit configuration as needed - see Multi-Provider Setup section
    ```
 
 4. **Restart Shell**:
@@ -235,6 +358,281 @@ cd ai-zsh-autosuggestions
 | `ZSH_AUTOSUGGEST_AI_FALLBACK_ON_ERROR` | Fallback on errors | `true` |
 | `ZSH_AUTOSUGGEST_AI_DEBUG` | Enable debug mode | `false` |
 
+### Multi-Provider Configuration
+
+| Variable | Description | Default | Example |
+|----------|-------------|---------|---------|
+| `ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER` | Primary AI provider | `openai` | `ollama` |
+| `ZSH_AUTOSUGGEST_AI_FALLBACK_PROVIDERS` | Fallback providers (comma-separated) | `history,completion` | `ollama,anthropic,gemini` |
+| `ZSH_AUTOSUGGEST_AI_LOCAL_ONLY` | Only use local providers | `false` | `true` |
+| `ZSH_AUTOSUGGEST_AI_PROVIDER_TIMEOUT` | Per-provider timeout | `2` | `5` |
+
+## Multi-Provider Setup
+
+### OpenAI Setup
+
+**Prerequisites:**
+- OpenAI account with billing enabled
+- API key from https://platform.openai.com/api-keys
+
+**Configuration:**
+```bash
+# Environment variable
+export OPENAI_API_KEY="sk-your-openai-key-here"
+
+# Or in config file (~/.config/zsh-ai-daemon/config.toml)
+[providers.openai]
+api_key = "sk-your-openai-key-here"
+base_url = "https://api.openai.com/v1"  # Default
+model = "gpt-3.5-turbo"                 # Recommended for speed/cost
+# model = "gpt-4"                       # Better quality, higher cost
+max_tokens = 100
+temperature = 0.3
+```
+
+**Models Available:**
+- `gpt-3.5-turbo` - Fast, cost-effective (recommended)
+- `gpt-4` - Higher quality, more expensive
+- `gpt-4-turbo` - Latest GPT-4 with better performance
+
+### Ollama Setup (Local AI)
+
+**Prerequisites:**
+- Ollama installed locally or access to remote Ollama server
+
+**Local Installation:**
+```bash
+# Install Ollama
+curl -fsSL https://ollama.ai/install.sh | sh
+
+# Pull a code-focused model
+ollama pull codellama:7b
+# or
+ollama pull llama2:7b
+ollama pull mistral:7b
+ollama pull phi:2.7b
+```
+
+**Configuration:**
+```bash
+# No API key needed for local Ollama
+# Configure in config file (~/.config/zsh-ai-daemon/config.toml)
+[providers.ollama]
+base_url = "http://localhost:11434"  # Default local
+model = "codellama:7b"               # Recommended for code
+is_local = true
+timeout = 30                         # Longer timeout for local processing
+
+# For remote Ollama server:
+# base_url = "http://your-server:11434"
+# is_local = false
+```
+
+**Recommended Models for Shell Commands:**
+- `codellama:7b` - Best for code and shell commands
+- `llama2:7b` - Good general purpose
+- `mistral:7b` - Fast and efficient
+- `phi:2.7b` - Lightweight, good for simple commands
+
+### Anthropic Claude Setup
+
+**Prerequisites:**
+- Anthropic account with billing enabled
+- API key from https://console.anthropic.com/
+
+**Configuration:**
+```bash
+# Environment variable
+export ANTHROPIC_API_KEY="sk-ant-your-anthropic-key-here"
+
+# Or in config file (~/.config/zsh-ai-daemon/config.toml)
+[providers.anthropic]
+api_key = "sk-ant-your-anthropic-key-here"
+model = "claude-3-haiku-20240307"    # Fast and cost-effective
+# model = "claude-3-sonnet-20240229" # Balanced performance
+# model = "claude-3-opus-20240229"   # Highest quality
+max_tokens = 100
+```
+
+**Models Available:**
+- `claude-3-haiku-20240307` - Fastest, most cost-effective
+- `claude-3-sonnet-20240229` - Balanced performance and cost
+- `claude-3-opus-20240229` - Highest quality, most expensive
+
+### Google Gemini Setup
+
+**Prerequisites:**
+- Google Cloud account or Google AI Studio access
+- API key from https://makersuite.google.com/app/apikey
+
+**Configuration:**
+```bash
+# Environment variable
+export GEMINI_API_KEY="AIza-your-gemini-key-here"
+
+# Or in config file (~/.config/zsh-ai-daemon/config.toml)
+[providers.gemini]
+api_key = "AIza-your-gemini-key-here"
+model = "gemini-pro"                 # Recommended
+max_tokens = 100
+```
+
+**Models Available:**
+- `gemini-pro` - High-quality text generation
+- `gemini-pro-vision` - Multimodal (text + images)
+
+### Multi-Provider Configuration Examples
+
+#### Privacy-First Setup (Local Only)
+```toml
+[providers]
+primary = "ollama"
+fallback = []  # No fallbacks to external services
+local_only = true
+
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"
+is_local = true
+```
+
+#### Balanced Setup (Cloud + Local Fallback)
+```toml
+[providers]
+primary = "openai"
+fallback = ["ollama", "anthropic"]
+local_only = false
+
+[providers.openai]
+api_key = "sk-..."
+model = "gpt-3.5-turbo"
+
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"
+is_local = true
+
+[providers.anthropic]
+api_key = "sk-ant-..."
+model = "claude-3-haiku-20240307"
+```
+
+#### Cost-Optimized Setup
+```toml
+[providers]
+primary = "ollama"      # Free local processing
+fallback = ["gemini"]   # Competitive cloud pricing
+local_only = false
+
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "phi:2.7b"      # Lightweight model
+is_local = true
+
+[providers.gemini]
+api_key = "AIza-..."
+model = "gemini-pro"
+```
+
+#### High-Performance Setup
+```toml
+[providers]
+primary = "openai"
+fallback = ["anthropic", "gemini"]
+local_only = false
+
+[providers.openai]
+api_key = "sk-..."
+model = "gpt-4-turbo"   # Latest and fastest
+
+[providers.anthropic]
+api_key = "sk-ant-..."
+model = "claude-3-sonnet-20240229"
+
+[providers.gemini]
+api_key = "AIza-..."
+model = "gemini-pro"
+```
+
+### Provider Management Commands
+
+```bash
+# List available providers
+zsh_ai_list_providers
+
+# Check provider health
+zsh_ai_check_provider openai
+zsh_ai_check_provider ollama
+
+# Switch primary provider
+zsh_ai_switch_provider ollama
+
+# Test specific provider
+zsh_ai_test_provider anthropic
+
+# Show provider status
+zsh_ai_provider_status
+```
+
+### Troubleshooting Multi-Provider Setup
+
+#### Provider Not Working
+```bash
+# Check provider configuration
+zsh_ai_provider_status
+
+# Test specific provider
+zsh_ai_test_provider openai
+
+# Check API key
+echo $OPENAI_API_KEY | cut -c1-10
+
+# Verify configuration file
+cat ~/.config/zsh-ai-daemon/config.toml
+```
+
+#### Ollama Issues
+```bash
+# Check if Ollama is running
+ollama list
+
+# Start Ollama service
+ollama serve
+
+# Pull required model
+ollama pull codellama:7b
+
+# Test Ollama directly
+curl http://localhost:11434/api/generate -d '{
+  "model": "codellama:7b",
+  "prompt": "git checkout",
+  "stream": false
+}'
+```
+
+#### API Key Issues
+```bash
+# Verify API keys are set
+env | grep -E "(OPENAI|ANTHROPIC|GEMINI)_API_KEY"
+
+# Test API connectivity
+zsh_ai_test_provider openai
+zsh_ai_test_provider anthropic
+zsh_ai_test_provider gemini
+```
+
+#### Failover Not Working
+```bash
+# Check failover configuration
+zsh_ai_status | grep -A 10 "Provider"
+
+# Test failover manually
+zsh_ai_test_failover
+
+# Enable debug mode to see provider switching
+zsh_ai_debug
+```
+
 ## Usage
 
 ### Basic Usage
@@ -264,8 +662,14 @@ $ kubectl get po<TAB>
 
 | Command | Description |
 |---------|-------------|
-| `zsh_ai_status` | Show comprehensive system status |
-| `zsh_ai_test` | Test AI functionality and connectivity |
+| `zsh_ai_status` | Show comprehensive system status including all providers |
+| `zsh_ai_test` | Test AI functionality and connectivity for all providers |
+| `zsh_ai_list_providers` | List all configured providers and their status |
+| `zsh_ai_switch_provider <provider>` | Switch primary provider at runtime |
+| `zsh_ai_test_provider <provider>` | Test specific provider connectivity |
+| `zsh_ai_check_provider <provider>` | Check health of specific provider |
+| `zsh_ai_provider_status` | Show detailed status of all providers |
+| `zsh_ai_test_failover` | Test provider failover functionality |
 | `zsh_ai_recover` | Manually trigger recovery process |
 | `zsh_ai_recover_enhanced` | Enhanced recovery with intelligent strategies |
 | `zsh_ai_health_check` | Comprehensive health check |
@@ -279,28 +683,34 @@ $ kubectl get po<TAB>
 ```bash
 # Quick testing without installation (recommended for first-time users)
 $ source test-ai-strategy.zsh
-$ ai_test_menu  # Interactive testing experience
+$ ai_test_menu  # Interactive testing experience with provider selection
 
 # Or for installed systems:
-# Check system status (includes daemon health)
+# Check system status (includes all providers)
 $ zsh_ai_status
 
-# Perform comprehensive health check
-$ zsh_ai_health_check
+# List available providers
+$ zsh_ai_list_providers
 
-# Test functionality
+# Test all providers
 $ zsh_ai_test
 
-# Generate detailed diagnostics
-$ zsh_ai_diagnostics
+# Test specific provider
+$ zsh_ai_test_provider ollama
 
-# Enable debug mode for troubleshooting
-$ zsh_ai_debug
+# Switch to different provider
+$ zsh_ai_switch_provider anthropic
+
+# Check provider health
+$ zsh_ai_provider_status
 
 # Try some commands to see AI suggestions
-$ git <TAB>
-$ docker <TAB>
-$ kubectl <TAB>
+$ git <TAB>      # Uses primary provider
+$ docker <TAB>   # Falls back if primary fails
+$ kubectl <TAB>  # Intelligent provider selection
+
+# Test failover functionality
+$ zsh_ai_test_failover
 
 # Enhanced recovery if needed
 $ zsh_ai_recover_enhanced
@@ -647,8 +1057,11 @@ zsh_ai_debug
 
 | Issue | Symptoms | Solution |
 |-------|----------|----------|
-| **No AI suggestions** | Only traditional suggestions appear | Check `zsh_ai_status`, verify API key, ensure daemon is running |
-| **Slow responses** | Long delays before suggestions | Increase cache size, reduce timeout, check network |
+| **No AI suggestions** | Only traditional suggestions appear | Check `zsh_ai_status`, verify API keys, test providers with `zsh_ai_test` |
+| **Provider not working** | Specific provider fails | Use `zsh_ai_test_provider <name>`, check API key, verify configuration |
+| **Slow responses** | Long delays before suggestions | Try different provider, increase cache size, reduce timeout |
+| **Failover not working** | No fallback when primary fails | Check `zsh_ai_provider_status`, test with `zsh_ai_test_failover` |
+| **Ollama not responding** | Local provider fails | Check `ollama list`, ensure service running, verify model pulled |
 | **High memory usage** | System becomes slow | Reduce cache size, limit context size, restart daemon |
 | **Daemon crashes** | Connection errors, no responses | Check logs, restart daemon, verify dependencies |
 
@@ -660,18 +1073,32 @@ zsh_ai_debug
    ```bash
    echo $ZSH_AUTOSUGGEST_AI_ENABLED  # Should be 'true'
    echo $ZSH_AUTOSUGGEST_STRATEGY    # Should include 'ai'
-   echo $OPENAI_API_KEY | cut -c1-10  # Should show key prefix
+   
+   # Check API keys
+   echo $OPENAI_API_KEY | cut -c1-10      # Should show key prefix
+   echo $ANTHROPIC_API_KEY | cut -c1-10   # Should show key prefix
+   echo $GEMINI_API_KEY | cut -c1-10      # Should show key prefix
    ```
 
-2. **Verify Daemon**:
+2. **Verify Daemon and Providers**:
    ```bash
    ps aux | grep zsh-ai-daemon  # Should show running process
    ls -la /tmp/zsh-ai-daemon.sock  # Should exist
+   
+   # Check provider status
+   zsh_ai_provider_status
+   zsh_ai_list_providers
    ```
 
 3. **Test Connectivity**:
    ```bash
-   zsh_ai_test  # Should pass all tests
+   zsh_ai_test  # Should pass all tests for all providers
+   
+   # Test specific providers
+   zsh_ai_test_provider openai
+   zsh_ai_test_provider ollama
+   zsh_ai_test_provider anthropic
+   zsh_ai_test_provider gemini
    ```
 
 #### Performance Issues
@@ -704,6 +1131,80 @@ The system includes comprehensive automatic recovery mechanisms:
 - **Graceful Fallback**: Falls back to traditional suggestions
 - **Automatic Restart**: Restarts daemon on failures with cooldown protection
 - **Session Management**: Proper cleanup of orphaned processes and sessions
+
+#### Multi-Provider Troubleshooting
+
+**Provider-Specific Issues:**
+
+```bash
+# Check which providers are configured
+zsh_ai_list_providers
+
+# Test each provider individually
+zsh_ai_test_provider openai
+zsh_ai_test_provider ollama
+zsh_ai_test_provider anthropic
+zsh_ai_test_provider gemini
+
+# Check provider health
+zsh_ai_check_provider openai
+
+# View detailed provider status
+zsh_ai_provider_status
+```
+
+**Ollama-Specific Issues:**
+
+```bash
+# Check if Ollama is running
+ollama list
+ps aux | grep ollama
+
+# Start Ollama if not running
+ollama serve &
+
+# Check available models
+ollama list
+
+# Pull recommended model if missing
+ollama pull codellama:7b
+
+# Test Ollama directly
+curl http://localhost:11434/api/generate -d '{
+  "model": "codellama:7b",
+  "prompt": "git checkout",
+  "stream": false
+}'
+```
+
+**API Key Issues:**
+
+```bash
+# Check if API keys are set
+env | grep -E "(OPENAI|ANTHROPIC|GEMINI)_API_KEY"
+
+# Verify API key format
+echo $OPENAI_API_KEY | grep -E "^sk-[a-zA-Z0-9]{48}$"
+echo $ANTHROPIC_API_KEY | grep -E "^sk-ant-[a-zA-Z0-9-]{95}$"
+echo $GEMINI_API_KEY | grep -E "^AIza[a-zA-Z0-9_-]{35}$"
+
+# Test API connectivity
+curl -H "Authorization: Bearer $OPENAI_API_KEY" \
+     https://api.openai.com/v1/models
+```
+
+**Failover Issues:**
+
+```bash
+# Test failover functionality
+zsh_ai_test_failover
+
+# Check failover configuration
+grep -A 5 "fallback" ~/.config/zsh-ai-daemon/config.toml
+
+# Manually trigger failover
+zsh_ai_switch_provider ollama  # Switch to backup provider
+```
 
 #### Manual Recovery
 
@@ -877,21 +1378,41 @@ Comprehensive documentation is available in the `docs/` directory:
 
 ### Cost Estimation
 
-OpenAI API usage costs (approximate):
+API usage costs by provider (approximate monthly costs):
 
-| Usage Level | Requests/Day | Monthly Cost |
-|-------------|--------------|--------------|
-| **Light** | < 100 | $1-3 |
-| **Moderate** | 100-500 | $3-10 |
-| **Heavy** | 500+ | $10-30 |
+| Provider | Light (<100 req/day) | Moderate (100-500 req/day) | Heavy (500+ req/day) |
+|----------|---------------------|---------------------------|---------------------|
+| **OpenAI GPT-3.5** | $1-3 | $3-10 | $10-30 |
+| **OpenAI GPT-4** | $3-10 | $10-30 | $30-100 |
+| **Anthropic Claude-3-Haiku** | $1-2 | $2-8 | $8-25 |
+| **Anthropic Claude-3-Sonnet** | $2-5 | $5-15 | $15-50 |
+| **Google Gemini Pro** | $1-2 | $2-7 | $7-20 |
+| **Ollama (Local)** | **FREE** | **FREE** | **FREE** |
 
 **Cost Control Strategies**:
-- Intelligent caching reduces API calls by 60-90%
-- Automatic daemon management prevents resource waste
-- Configurable request timeouts prevent runaway costs
-- Context size limits control request costs
-- Usage monitoring and alerts
-- Fallback to free traditional suggestions
+- **Use Ollama for free local processing** - No API costs
+- **Intelligent caching** reduces API calls by 60-90%
+- **Provider failover** - Use free/cheap providers as fallbacks
+- **Automatic daemon management** prevents resource waste
+- **Configurable request timeouts** prevent runaway costs
+- **Context size limits** control request costs
+- **Usage monitoring and alerts**
+- **Fallback to free traditional suggestions**
+
+**Cost Optimization Tips**:
+```bash
+# Use Ollama as primary for zero cost
+export ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER="ollama"
+export ZSH_AUTOSUGGEST_AI_FALLBACK_PROVIDERS="openai"
+
+# Use cheaper models
+export ZSH_AUTOSUGGEST_AI_OPENAI_MODEL="gpt-3.5-turbo"
+export ZSH_AUTOSUGGEST_AI_ANTHROPIC_MODEL="claude-3-haiku-20240307"
+
+# Increase cache to reduce API calls
+export ZSH_AI_CACHE_SIZE_MB=200
+export ZSH_AUTOSUGGEST_AI_CACHE_TTL=7200
+```
 
 ### Optimization Tips
 

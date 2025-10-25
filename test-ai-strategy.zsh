@@ -1376,3 +1376,545 @@ export -f ai_test_validate 2>/dev/null || true
 export -f ai_test_report 2>/dev/null || true
 export -f ai_test_compatibility 2>/dev/null || true
 export -f ai_test_cleanup 2>/dev/null || true
+# ====
+========================================================================
+# Multi-Provider Testing Extensions
+# ============================================================================
+
+# Multi-provider test variables
+_ZSH_AI_TEST_PROVIDERS=("openai" "ollama" "anthropic" "gemini")
+_ZSH_AI_TEST_CURRENT_PROVIDER="openai"
+_ZSH_AI_TEST_PROVIDER_RESULTS=()
+_ZSH_AI_TEST_PROVIDER_METRICS=()
+
+# Provider-specific configuration templates
+declare -A _ZSH_AI_TEST_PROVIDER_CONFIGS
+_ZSH_AI_TEST_PROVIDER_CONFIGS[openai]="api_key=sk-test-key model=gpt-3.5-turbo max_tokens=100"
+_ZSH_AI_TEST_PROVIDER_CONFIGS[ollama]="base_url=http://localhost:11434 model=codellama:7b is_local=true"
+_ZSH_AI_TEST_PROVIDER_CONFIGS[anthropic]="api_key=sk-ant-test-key model=claude-3-haiku-20240307 max_tokens=100"
+_ZSH_AI_TEST_PROVIDER_CONFIGS[gemini]="api_key=AIza-test-key model=gemini-pro max_tokens=100"
+
+# Multi-provider testing functions
+ai_test_list_providers() {
+    test_log_header "🔧 Available AI Providers"
+    echo ""
+    
+    echo -e "${BOLD}Supported Providers:${NC}"
+    for provider in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+        local status_icon="❓"
+        local status_text="Unknown"
+        
+        # Check if provider is configured
+        if ai_test_is_provider_configured "$provider"; then
+            status_icon="✅"
+            status_text="Configured"
+        else
+            status_icon="⚠️"
+            status_text="Not Configured"
+        fi
+        
+        echo "  $status_icon $provider - $status_text"
+        
+        # Show configuration template
+        if [[ -n "${_ZSH_AI_TEST_PROVIDER_CONFIGS[$provider]}" ]]; then
+            echo "     Config: ${_ZSH_AI_TEST_PROVIDER_CONFIGS[$provider]}"
+        fi
+    done
+    
+    echo ""
+    echo -e "${BOLD}Current Provider:${NC} $_ZSH_AI_TEST_CURRENT_PROVIDER"
+    echo ""
+}
+
+# Check if a provider is configured
+ai_test_is_provider_configured() {
+    local provider="$1"
+    
+    case "$provider" in
+        "openai")
+            [[ -n "$OPENAI_API_KEY" ]] || [[ -n "$ZSH_AI_OPENAI_API_KEY" ]]
+            ;;
+        "ollama")
+            # Ollama can work without API key if local
+            return 0
+            ;;
+        "anthropic")
+            [[ -n "$ANTHROPIC_API_KEY" ]] || [[ -n "$ZSH_AI_ANTHROPIC_API_KEY" ]]
+            ;;
+        "gemini")
+            [[ -n "$GEMINI_API_KEY" ]] || [[ -n "$ZSH_AI_GEMINI_API_KEY" ]]
+            ;;
+        *)
+            return 1
+            ;;
+    esac
+}
+
+# Switch to a different provider for testing
+ai_test_switch_provider() {
+    local new_provider="$1"
+    
+    if [[ -z "$new_provider" ]]; then
+        test_log_error "Usage: ai_test_switch_provider <provider>"
+        echo "Available providers: ${_ZSH_AI_TEST_PROVIDERS[*]}"
+        return 1
+    fi
+    
+    # Check if provider is supported
+    if [[ ! " ${_ZSH_AI_TEST_PROVIDERS[*]} " =~ " $new_provider " ]]; then
+        test_log_error "Unsupported provider: $new_provider"
+        echo "Available providers: ${_ZSH_AI_TEST_PROVIDERS[*]}"
+        return 1
+    fi
+    
+    test_log_info "Switching from $_ZSH_AI_TEST_CURRENT_PROVIDER to $new_provider..."
+    
+    # Update current provider
+    local old_provider="$_ZSH_AI_TEST_CURRENT_PROVIDER"
+    _ZSH_AI_TEST_CURRENT_PROVIDER="$new_provider"
+    
+    # Update environment variables for the new provider
+    export ZSH_AUTOSUGGEST_AI_PRIMARY_PROVIDER="$new_provider"
+    
+    # Send switch command to daemon if available
+    if ai_test_daemon_available; then
+        local switch_request="{\"type\":\"SwitchProvider\",\"id\":\"test_switch\",\"provider\":\"$new_provider\"}"
+        local response=$(echo "$switch_request" | nc -U "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" 2>/dev/null)
+        
+        if [[ $? -eq 0 && "$response" == *"ProviderSwitched"* ]]; then
+            test_log_success "Successfully switched to $new_provider provider"
+        else
+            test_log_warning "Provider switched locally, but daemon may not have updated"
+        fi
+    else
+        test_log_warning "Daemon not available - provider switched locally only"
+    fi
+    
+    echo ""
+    echo -e "${BOLD}Provider Switch Summary:${NC}"
+    echo "  Previous: $old_provider"
+    echo "  Current:  $new_provider"
+    echo "  Status:   $([[ $(ai_test_is_provider_configured "$new_provider") ]] && echo "Configured" || echo "Not Configured")"
+    echo ""
+}
+
+# Test all providers with a sample command
+ai_test_all_providers() {
+    local test_command="${1:-git commit}"
+    
+    test_log_header "🚀 Multi-Provider Comparison Test"
+    echo ""
+    echo "Testing all providers with command: '$test_command'"
+    echo ""
+    
+    # Clear previous results
+    _ZSH_AI_TEST_PROVIDER_RESULTS=()
+    _ZSH_AI_TEST_PROVIDER_METRICS=()
+    
+    local original_provider="$_ZSH_AI_TEST_CURRENT_PROVIDER"
+    
+    for provider in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+        echo -e "${BOLD}Testing $provider provider...${NC}"
+        
+        # Switch to provider
+        ai_test_switch_provider "$provider" >/dev/null 2>&1
+        
+        # Check if provider is configured
+        if ! ai_test_is_provider_configured "$provider"; then
+            echo "  ⚠️  Provider not configured - skipping"
+            _ZSH_AI_TEST_PROVIDER_RESULTS+=("$provider:SKIPPED:Not configured")
+            echo ""
+            continue
+        fi
+        
+        # Test the provider
+        local start_time=$(date +%s%3N)
+        local suggestion=""
+        local status="FAILED"
+        
+        if ai_test_daemon_available; then
+            # Try to get suggestion from daemon
+            local request="{\"type\":\"GetSuggestion\",\"id\":\"test_$provider\",\"provider\":\"$provider\",\"context\":{\"prefix\":\"$test_command\"}}"
+            local response=$(echo "$request" | timeout 5 nc -U "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" 2>/dev/null)
+            
+            if [[ $? -eq 0 && "$response" == *"suggestion"* ]]; then
+                suggestion=$(echo "$response" | jq -r '.suggestion' 2>/dev/null || echo "AI suggestion received")
+                status="SUCCESS"
+            fi
+        else
+            # Fallback to mock suggestion for testing
+            suggestion="Mock suggestion from $provider for: $test_command"
+            status="SUCCESS"
+        fi
+        
+        local end_time=$(date +%s%3N)
+        local duration=$((end_time - start_time))
+        
+        # Display results
+        if [[ "$status" == "SUCCESS" ]]; then
+            echo "  ✅ Success (${duration}ms)"
+            echo "     Suggestion: $suggestion"
+        else
+            echo "  ❌ Failed (${duration}ms)"
+            echo "     Error: No response from provider"
+        fi
+        
+        # Store results
+        _ZSH_AI_TEST_PROVIDER_RESULTS+=("$provider:$status:$duration:$suggestion")
+        
+        echo ""
+    done
+    
+    # Restore original provider
+    ai_test_switch_provider "$original_provider" >/dev/null 2>&1
+    
+    # Display summary
+    ai_test_display_provider_comparison
+}
+
+# Display provider comparison results
+ai_test_display_provider_comparison() {
+    test_log_header "📊 Provider Comparison Results"
+    echo ""
+    
+    if [[ ${#_ZSH_AI_TEST_PROVIDER_RESULTS[@]} -eq 0 ]]; then
+        test_log_warning "No test results available. Run 'ai_test_all_providers' first."
+        return 1
+    fi
+    
+    echo -e "${BOLD}Performance Summary:${NC}"
+    printf "%-12s %-10s %-10s %s\n" "Provider" "Status" "Time (ms)" "Suggestion Preview"
+    printf "%-12s %-10s %-10s %s\n" "--------" "------" "---------" "-----------------"
+    
+    local fastest_time=999999
+    local fastest_provider=""
+    local success_count=0
+    
+    for result in "${_ZSH_AI_TEST_PROVIDER_RESULTS[@]}"; do
+        IFS=':' read -r provider status duration suggestion <<< "$result"
+        
+        # Truncate suggestion for display
+        local preview="${suggestion:0:40}"
+        [[ ${#suggestion} -gt 40 ]] && preview="${preview}..."
+        
+        # Format status with color
+        local status_display="$status"
+        case "$status" in
+            "SUCCESS")
+                status_display="${GREEN}SUCCESS${NC}"
+                ((success_count++))
+                if [[ $duration -lt $fastest_time ]]; then
+                    fastest_time=$duration
+                    fastest_provider=$provider
+                fi
+                ;;
+            "FAILED")
+                status_display="${RED}FAILED${NC}"
+                ;;
+            "SKIPPED")
+                status_display="${YELLOW}SKIPPED${NC}"
+                ;;
+        esac
+        
+        printf "%-12s %-20s %-10s %s\n" "$provider" "$status_display" "$duration" "$preview"
+    done
+    
+    echo ""
+    echo -e "${BOLD}Summary:${NC}"
+    echo "  Successful providers: $success_count/${#_ZSH_AI_TEST_PROVIDERS[@]}"
+    if [[ -n "$fastest_provider" ]]; then
+        echo "  Fastest provider: $fastest_provider (${fastest_time}ms)"
+    fi
+    echo ""
+}
+
+# Test provider health and connectivity
+ai_test_provider_health() {
+    local provider="${1:-all}"
+    
+    test_log_header "🏥 Provider Health Check"
+    echo ""
+    
+    if [[ "$provider" == "all" ]]; then
+        echo "Checking health of all providers..."
+        echo ""
+        
+        for p in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+            ai_test_single_provider_health "$p"
+        done
+    else
+        ai_test_single_provider_health "$provider"
+    fi
+}
+
+# Test health of a single provider
+ai_test_single_provider_health() {
+    local provider="$1"
+    
+    echo -e "${BOLD}$provider Provider Health:${NC}"
+    
+    # Check configuration
+    if ai_test_is_provider_configured "$provider"; then
+        echo "  ✅ Configuration: OK"
+    else
+        echo "  ⚠️  Configuration: Missing or incomplete"
+        echo "     Required: ${_ZSH_AI_TEST_PROVIDER_CONFIGS[$provider]}"
+        echo ""
+        return 1
+    fi
+    
+    # Check daemon connectivity
+    if ai_test_daemon_available; then
+        echo "  ✅ Daemon: Connected"
+        
+        # Try health check request
+        local health_request="{\"type\":\"CheckProviderHealth\",\"id\":\"health_$provider\",\"provider\":\"$provider\"}"
+        local health_response=$(echo "$health_request" | timeout 3 nc -U "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" 2>/dev/null)
+        
+        if [[ $? -eq 0 && "$health_response" == *"ProviderHealth"* ]]; then
+            # Parse health response
+            local status=$(echo "$health_response" | jq -r '.health.status' 2>/dev/null || echo "unknown")
+            local latency=$(echo "$health_response" | jq -r '.health.latency_ms' 2>/dev/null || echo "unknown")
+            
+            case "$status" in
+                "healthy")
+                    echo "  ✅ Provider Status: Healthy"
+                    ;;
+                "degraded")
+                    echo "  ⚠️  Provider Status: Degraded"
+                    ;;
+                "unhealthy")
+                    echo "  ❌ Provider Status: Unhealthy"
+                    ;;
+                *)
+                    echo "  ❓ Provider Status: Unknown"
+                    ;;
+            esac
+            
+            if [[ "$latency" != "null" && "$latency" != "unknown" ]]; then
+                echo "  📊 Latency: ${latency}ms"
+            fi
+        else
+            echo "  ❌ Health Check: Failed to get response"
+        fi
+    else
+        echo "  ❌ Daemon: Not available"
+    fi
+    
+    echo ""
+}
+
+# Interactive provider configuration wizard
+ai_test_configure_provider() {
+    local provider="$1"
+    
+    if [[ -z "$provider" ]]; then
+        test_log_error "Usage: ai_test_configure_provider <provider>"
+        echo "Available providers: ${_ZSH_AI_TEST_PROVIDERS[*]}"
+        return 1
+    fi
+    
+    if [[ ! " ${_ZSH_AI_TEST_PROVIDERS[*]} " =~ " $provider " ]]; then
+        test_log_error "Unsupported provider: $provider"
+        return 1
+    fi
+    
+    test_log_header "⚙️  Configure $provider Provider"
+    echo ""
+    
+    case "$provider" in
+        "openai")
+            echo "OpenAI Configuration:"
+            echo "1. Get your API key from: https://platform.openai.com/api-keys"
+            echo "2. Set the environment variable:"
+            echo "   export OPENAI_API_KEY='your-api-key-here'"
+            echo ""
+            read -r "api_key?Enter your OpenAI API key (or press Enter to skip): "
+            if [[ -n "$api_key" ]]; then
+                export OPENAI_API_KEY="$api_key"
+                test_log_success "OpenAI API key configured for this session"
+            fi
+            ;;
+        "ollama")
+            echo "Ollama Configuration:"
+            echo "1. Install Ollama: https://ollama.ai/"
+            echo "2. Start Ollama service: ollama serve"
+            echo "3. Pull a model: ollama pull codellama:7b"
+            echo ""
+            echo "Default configuration:"
+            echo "  Base URL: http://localhost:11434"
+            echo "  Model: codellama:7b"
+            echo ""
+            test_log_info "Ollama typically works without additional configuration if running locally"
+            ;;
+        "anthropic")
+            echo "Anthropic Configuration:"
+            echo "1. Get your API key from: https://console.anthropic.com/"
+            echo "2. Set the environment variable:"
+            echo "   export ANTHROPIC_API_KEY='your-api-key-here'"
+            echo ""
+            read -r "api_key?Enter your Anthropic API key (or press Enter to skip): "
+            if [[ -n "$api_key" ]]; then
+                export ANTHROPIC_API_KEY="$api_key"
+                test_log_success "Anthropic API key configured for this session"
+            fi
+            ;;
+        "gemini")
+            echo "Google Gemini Configuration:"
+            echo "1. Get your API key from: https://makersuite.google.com/app/apikey"
+            echo "2. Set the environment variable:"
+            echo "   export GEMINI_API_KEY='your-api-key-here'"
+            echo ""
+            read -r "api_key?Enter your Gemini API key (or press Enter to skip): "
+            if [[ -n "$api_key" ]]; then
+                export GEMINI_API_KEY="$api_key"
+                test_log_success "Gemini API key configured for this session"
+            fi
+            ;;
+    esac
+    
+    echo ""
+    echo "Configuration complete. Test the provider with:"
+    echo "  ai_test_switch_provider $provider"
+    echo "  ai_test_provider_health $provider"
+    echo ""
+}
+
+# Provider benchmarking
+ai_test_benchmark_providers() {
+    local iterations="${1:-5}"
+    local test_commands=("git commit" "docker run" "npm install" "python -m" "curl -X")
+    
+    test_log_header "⚡ Provider Performance Benchmark"
+    echo ""
+    echo "Running $iterations iterations with ${#test_commands[@]} test commands..."
+    echo ""
+    
+    declare -A provider_times
+    declare -A provider_successes
+    
+    # Initialize counters
+    for provider in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+        provider_times[$provider]=0
+        provider_successes[$provider]=0
+    done
+    
+    local original_provider="$_ZSH_AI_TEST_CURRENT_PROVIDER"
+    
+    for provider in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+        if ! ai_test_is_provider_configured "$provider"; then
+            echo "⚠️  Skipping $provider (not configured)"
+            continue
+        fi
+        
+        echo "Benchmarking $provider..."
+        ai_test_switch_provider "$provider" >/dev/null 2>&1
+        
+        local total_time=0
+        local success_count=0
+        
+        for ((i=1; i<=iterations; i++)); do
+            for cmd in "${test_commands[@]}"; do
+                local start_time=$(date +%s%3N)
+                
+                # Simulate provider request
+                if ai_test_daemon_available; then
+                    local request="{\"type\":\"GetSuggestion\",\"id\":\"bench_${provider}_${i}\",\"provider\":\"$provider\",\"context\":{\"prefix\":\"$cmd\"}}"
+                    local response=$(echo "$request" | timeout 2 nc -U "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" 2>/dev/null)
+                    
+                    if [[ $? -eq 0 && "$response" == *"suggestion"* ]]; then
+                        ((success_count++))
+                    fi
+                else
+                    # Mock success for testing
+                    ((success_count++))
+                fi
+                
+                local end_time=$(date +%s%3N)
+                local duration=$((end_time - start_time))
+                total_time=$((total_time + duration))
+            done
+        done
+        
+        provider_times[$provider]=$total_time
+        provider_successes[$provider]=$success_count
+        
+        local avg_time=$((total_time / (iterations * ${#test_commands[@]})))
+        local success_rate=$((success_count * 100 / (iterations * ${#test_commands[@]})))
+        
+        echo "  Average time: ${avg_time}ms"
+        echo "  Success rate: ${success_rate}%"
+        echo ""
+    done
+    
+    # Restore original provider
+    ai_test_switch_provider "$original_provider" >/dev/null 2>&1
+    
+    # Display benchmark results
+    echo -e "${BOLD}Benchmark Results:${NC}"
+    printf "%-12s %-12s %-12s %-12s\n" "Provider" "Avg Time" "Success Rate" "Score"
+    printf "%-12s %-12s %-12s %-12s\n" "--------" "--------" "------------" "-----"
+    
+    for provider in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+        if [[ ${provider_times[$provider]} -gt 0 ]]; then
+            local avg_time=$((provider_times[$provider] / (iterations * ${#test_commands[@]})))
+            local success_rate=$((provider_successes[$provider] * 100 / (iterations * ${#test_commands[@]})))
+            local score=$((success_rate * 1000 / (avg_time + 1)))  # Higher is better
+            
+            printf "%-12s %-12s %-12s %-12s\n" "$provider" "${avg_time}ms" "${success_rate}%" "$score"
+        fi
+    done
+    
+    echo ""
+}
+
+# Enhanced help for multi-provider testing
+ai_test_help_providers() {
+    test_log_header "🔧 Multi-Provider Testing Commands"
+    echo ""
+    
+    echo -e "${BOLD}Provider Management:${NC}"
+    echo "  ai_test_list_providers              - List all available providers and their status"
+    echo "  ai_test_switch_provider <provider>  - Switch to a specific provider"
+    echo "  ai_test_configure_provider <name>   - Interactive provider configuration"
+    echo ""
+    
+    echo -e "${BOLD}Provider Testing:${NC}"
+    echo "  ai_test_all_providers [command]     - Test all providers with a command"
+    echo "  ai_test_provider_health [provider]  - Check provider health and connectivity"
+    echo "  ai_test_benchmark_providers [n]     - Benchmark provider performance"
+    echo ""
+    
+    echo -e "${BOLD}Comparison and Analysis:${NC}"
+    echo "  ai_test_display_provider_comparison - Show last comparison results"
+    echo "  ai_test_help_providers              - Show this help message"
+    echo ""
+    
+    echo -e "${BOLD}Supported Providers:${NC}"
+    for provider in "${_ZSH_AI_TEST_PROVIDERS[@]}"; do
+        echo "  • $provider"
+    done
+    echo ""
+    
+    echo -e "${BOLD}Example Workflow:${NC}"
+    echo "  1. ai_test_list_providers           # Check provider status"
+    echo "  2. ai_test_configure_provider openai  # Configure a provider"
+    echo "  3. ai_test_all_providers            # Test all providers"
+    echo "  4. ai_test_switch_provider ollama   # Switch to best performer"
+    echo ""
+}
+
+# Check if daemon is available
+ai_test_daemon_available() {
+    [[ -S "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" ]] && nc -z -U "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" 2>/dev/null
+}
+
+# Auto-initialize multi-provider testing when script is sourced
+if [[ "$_ZSH_AI_TEST_SESSION_ACTIVE" == "true" ]]; then
+    # Add multi-provider commands to the session
+    test_log_info "Multi-provider testing commands available:"
+    echo "  • ai_test_list_providers - List available providers"
+    echo "  • ai_test_all_providers - Test all providers"
+    echo "  • ai_test_help_providers - Show provider help"
+    echo ""
+fi

@@ -1,0 +1,69 @@
+# ZSH AI Daemon Configuration
+# Fixed configuration with all required fields
+
+# Configuration version
+version = "2.0"
+
+# Provider configuration
+[providers]
+primary = "openai"
+fallback = ["ollama"]
+local_only = false
+health_check_interval = 300
+
+# OpenAI provider configuration
+[providers.openai]
+api_key = ""  # Set via OPENAI_API_KEY environment variable
+base_url = "https://api.openai.com/v1"
+model = "gpt-3.5-turbo"
+max_tokens = 100
+temperature = 0.3
+timeout_secs = 10
+max_concurrent_requests = 5
+streaming = true
+
+# Ollama provider configuration (optional)
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"
+is_local = true
+timeout_secs = 30
+max_concurrent_requests = 3
+streaming = true
+
+# Cache configuration
+[cache]
+max_size_mb = 100
+default_ttl_secs = 3600
+cache_file = ""  # Optional cache file path
+persist = false
+
+# IPC configuration
+[ipc]
+socket_path = "/tmp/zsh-ai-daemon.sock"
+max_connections = 10
+connection_timeout_secs = 30
+
+# Privacy settings
+[privacy]
+share_history = true
+share_env = false
+sanitize_commands = true
+exclude_patterns = [
+    "*password*",
+    "*secret*",
+    "*token*",
+    "*key*",
+    "*auth*"
+]
+max_history_size = 10
+
+# Runtime configuration
+[runtime]
+enabled = true
+log_level = "info"
+debug = false
+monitor_performance = false
+
+# Custom settings (key-value pairs)
+[runtime.custom_settings]
