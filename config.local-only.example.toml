@@ -1,0 +1,101 @@
+# ZSH AI Daemon Configuration - Privacy-Focused Local-Only Mode
+# This configuration prioritizes privacy by using only local AI providers
+
+version = "2.0"
+
+# Provider configuration - Local-only mode
+[providers]
+# Use only local providers
+primary = "ollama"
+fallback = []  # No fallback to external providers
+local_only = true  # Strict local-only mode
+health_check_interval = 300
+
+# Ollama local provider configuration
+[providers.ollama]
+base_url = "http://localhost:11434"
+model = "codellama:7b"  # Or any locally available model
+is_local = true
+timeout_secs = 30
+max_concurrent_requests = 3
+streaming = true
+# No auth_token needed for local instance
+
+# External providers are disabled in local-only mode
+# [providers.openai] - DISABLED
+# [providers.anthropic] - DISABLED  
+# [providers.gemini] - DISABLED
+
+# Cache configuration - No persistence for privacy
+[cache]
+max_size_mb = 50  # Smaller cache for privacy
+default_ttl_secs = 1800  # Shorter TTL (30 minutes)
+persist = false  # No persistent cache files
+# cache_file = ""  # No cache file
+
+# IPC configuration
+[ipc]
+socket_path = "/tmp/zsh-ai-daemon.sock"
+max_connections = 5  # Fewer connections
+connection_timeout_secs = 30
+
+# Enhanced privacy settings
+[privacy]
+share_history = false  # Don't share command history
+share_env = false      # Don't share environment variables
+sanitize_commands = true  # Always sanitize commands
+exclude_patterns = [
+    "*password*",
+    "*secret*",
+    "*token*",
+    "*key*",
+    "*auth*",
+    "*ssh*",
+    "*gpg*",
+    "*api*",
+    "*credential*",
+    "*private*",
+    "*confidential*",
+    "*login*",
+    "*pass*",
+    "*cert*"
+]
+max_history_size = 3  # Minimal history context
+
+# Runtime configuration
+[runtime]
+enabled = true
+log_level = "warn"  # Less verbose logging
+debug = false
+monitor_performance = false
+
+[runtime.custom_settings]
+privacy_mode = "enabled"
+local_only_enforced = "true"
+
+# Environment Variables for Local-Only Mode:
+#
+# Required:
+# - OLLAMA_BASE_URL: URL of your local Ollama instance (default: http://localhost:11434)
+# - OLLAMA_MODEL: Local model to use (e.g., codellama:7b, llama2:7b, etc.)
+#
+# Optional:
+# - ZSH_AI_LOCAL_ONLY: Set to "true" to enforce local-only mode
+# - OLLAMA_TIMEOUT: Timeout for local model requests (default: 30 seconds)
+# - ZSH_AI_CACHE_SIZE_MB: Cache size in MB (default: 50 for privacy mode)
+# - ZSH_AI_LOG_LEVEL: Set to "warn" or "error" for minimal logging
+#
+# Privacy Notes:
+# - All AI processing happens locally on your machine
+# - No data is sent to external services
+# - Command history and environment variables are not shared
+# - Cache is memory-only (not persisted to disk)
+# - Minimal logging to reduce data retention
+# - Enhanced command sanitization patterns
+#
+# Setup Instructions:
+# 1. Install Ollama: https://ollama.ai/
+# 2. Pull a code model: ollama pull codellama:7b
+# 3. Start Ollama: ollama serve
+# 4. Use this configuration file
+# 5. Verify local-only mode: check that no external network requests are made

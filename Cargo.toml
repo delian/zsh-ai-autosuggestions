@@ -1,0 +1,33 @@
+[package]
+name = "zsh-ai-daemon"
+version = "0.1.0"
+edition = "2021"
+description = "High-performance daemon for AI-powered zsh autosuggestions"
+authors = ["AI ZSH Autosuggestions Team"]
+
+[dependencies]
+tokio = { version = "1.0", features = ["full"] }
+reqwest = { version = "0.11", features = ["json", "stream"] }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "0.8"
+clap = { version = "4.0", features = ["derive"] }
+uuid = { version = "1.0", features = ["v4"] }
+lru = "0.12"
+thiserror = "1.0"
+tracing = "0.1"
+tracing-subscriber = "0.3"
+tokio-stream = "0.1"
+futures-util = "0.3"
+regex = "1.0"
+dirs = "5.0"
+rand = "0.8"
+async-trait = "0.1"
+
+[lib]
+name = "zsh_ai_daemon"
+path = "src/lib.rs"
+
+[[bin]]
+name = "zsh-ai-daemon"
+path = "src/main.rs"

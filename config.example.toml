@@ -1,0 +1,150 @@
+# ZSH AI Daemon Configuration Example
+# This file demonstrates the multi-provider configuration format
+
+# Configuration version (automatically managed)
+version = "2.0"
+
+# Provider configuration and management
+[providers]
+# Primary provider to use for AI suggestions
+primary = "openai"
+
+# Fallback providers in order of preference
+fallback = ["ollama", "anthropic"]
+
+# Restrict to local-only providers (privacy mode)
+local_only = false
+
+# Provider health check interval in seconds
+health_check_interval = 300
+
+# OpenAI provider configuration
+[providers.openai]
+api_key = ""  # Set via OPENAI_API_KEY environment variable
+base_url = "https://api.openai.com/v1"
+model = "gpt-3.5-turbo"
+max_tokens = 100
+temperature = 0.3
+timeout_secs = 10
+max_concurrent_requests = 5
+streaming = true
+
+# Ollama provider configuration (local or remote)
+[providers.ollama]
+base_url = "http://localhost:11434"  # Set via OLLAMA_BASE_URL
+model = "codellama:7b"               # Set via OLLAMA_MODEL
+is_local = true                      # Set via OLLAMA_IS_LOCAL
+timeout_secs = 30
+max_concurrent_requests = 3
+streaming = true
+# auth_token = ""                    # Optional, set via OLLAMA_AUTH_TOKEN for remote instances
+
+# Anthropic Claude provider configuration
+[providers.anthropic]
+api_key = ""  # Set via ANTHROPIC_API_KEY environment variable
+base_url = "https://api.anthropic.com"
+model = "claude-3-haiku-20240307"
+max_tokens = 100
+temperature = 0.3
+timeout_secs = 10
+max_concurrent_requests = 5
+streaming = true
+
+# Google Gemini provider configuration
+[providers.gemini]
+api_key = ""  # Set via GEMINI_API_KEY environment variable
+base_url = "https://generativelanguage.googleapis.com/v1beta"
+model = "gemini-pro"
+max_tokens = 100
+temperature = 0.3
+timeout_secs = 10
+max_concurrent_requests = 5
+streaming = true
+
+# Cache configuration
+[cache]
+max_size_mb = 100
+default_ttl_secs = 3600
+persist = false
+# cache_file = ""  # Optional persistent cache file
+
+# IPC configuration
+[ipc]
+socket_path = "/tmp/zsh-ai-daemon.sock"
+max_connections = 10
+connection_timeout_secs = 30
+
+# Privacy and security settings
+[privacy]
+share_history = true
+share_env = false
+sanitize_commands = true
+exclude_patterns = [
+    "*password*",
+    "*secret*",
+    "*token*",
+    "*key*",
+    "*auth*",
+    "*ssh*",
+    "*gpg*"
+]
+max_history_size = 10
+
+# Runtime configuration (can be updated via IPC)
+[runtime]
+enabled = true
+log_level = "info"
+debug = false
+monitor_performance = false
+
+# Environment Variable Reference:
+# 
+# Provider Management:
+# - ZSH_AI_PRIMARY_PROVIDER: Primary provider name
+# - ZSH_AI_FALLBACK_PROVIDERS: Comma-separated fallback providers
+# - ZSH_AI_LOCAL_ONLY: true/false for local-only mode
+#
+# OpenAI Provider:
+# - OPENAI_API_KEY: API key (required)
+# - OPENAI_BASE_URL: Base URL for API
+# - OPENAI_MODEL: Model name
+# - OPENAI_MAX_TOKENS: Maximum tokens per request
+# - OPENAI_TEMPERATURE: Temperature (0.0-2.0)
+# - OPENAI_TIMEOUT: Timeout in seconds
+# - OPENAI_STREAMING: Enable streaming (true/false)
+#
+# Ollama Provider:
+# - OLLAMA_BASE_URL: Base URL for Ollama API
+# - OLLAMA_MODEL: Model name
+# - OLLAMA_IS_LOCAL: true/false for local instance
+# - OLLAMA_TIMEOUT: Timeout in seconds
+# - OLLAMA_AUTH_TOKEN: Authentication token (for remote)
+# - OLLAMA_STREAMING: Enable streaming (true/false)
+#
+# Anthropic Provider:
+# - ANTHROPIC_API_KEY: API key (required)
+# - ANTHROPIC_BASE_URL: Base URL for API
+# - ANTHROPIC_MODEL: Model name
+# - ANTHROPIC_MAX_TOKENS: Maximum tokens per request
+# - ANTHROPIC_TEMPERATURE: Temperature (0.0-2.0)
+# - ANTHROPIC_TIMEOUT: Timeout in seconds
+# - ANTHROPIC_STREAMING: Enable streaming (true/false)
+#
+# Gemini Provider:
+# - GEMINI_API_KEY: API key (required)
+# - GEMINI_BASE_URL: Base URL for API
+# - GEMINI_MODEL: Model name
+# - GEMINI_MAX_TOKENS: Maximum tokens per request
+# - GEMINI_TEMPERATURE: Temperature (0.0-2.0)
+# - GEMINI_TIMEOUT: Timeout in seconds
+# - GEMINI_STREAMING: Enable streaming (true/false)
+#
+# General Settings:
+# - ZSH_AI_DAEMON_SOCKET: Unix socket path
+# - ZSH_AI_CACHE_SIZE_MB: Cache size in MB
+# - ZSH_AI_CACHE_TTL_SECS: Cache TTL in seconds
+# - ZSH_AI_SHARE_HISTORY: Share command history (true/false)
+# - ZSH_AI_SHARE_ENV: Share environment variables (true/false)
+# - ZSH_AI_ENABLED: Enable AI suggestions (true/false)
+# - ZSH_AI_LOG_LEVEL: Logging level (error/warn/info/debug/trace)
+# - ZSH_AI_DEBUG: Debug mode (true/false)

@@ -1,0 +1,53 @@
+[Unit]
+Description=ZSH AI Daemon for autosuggestions (user %i)
+Documentation=https://github.com/your-org/zsh-ai-autosuggestions
+After=network.target
+Wants=network.target
+
+[Service]
+Type=simple
+User=%i
+Group=%i
+ExecStart=/usr/local/bin/zsh-ai-daemon --config /home/%i/.config/zsh-ai-daemon/config.toml
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=always
+RestartSec=5
+StartLimitInterval=60
+StartLimitBurst=3
+
+# Environment for specific user
+Environment=HOME=/home/%i
+Environment=XDG_CONFIG_HOME=/home/%i/.config
+Environment=XDG_CACHE_HOME=/home/%i/.cache
+Environment=XDG_DATA_HOME=/home/%i/.local/share
+
+# Security settings
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=read-only
+ReadWritePaths=/home/%i/.config/zsh-ai-daemon /home/%i/.cache/zsh-ai-daemon /tmp
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictRealtime=true
+RestrictSUIDSGID=true
+LockPersonality=true
+MemoryDenyWriteExecute=true
+RestrictNamespaces=true
+SystemCallFilter=@system-service
+SystemCallErrorNumber=EPERM
+
+# Resource limits
+LimitNOFILE=1024
+LimitNPROC=64
+MemoryMax=256M
+CPUQuota=50%
+
+# Logging
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=zsh-ai-daemon-%i
+
+[Install]
+WantedBy=multi-user.target

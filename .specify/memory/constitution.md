@@ -1,50 +1,57 @@
-# [PROJECT_NAME] Constitution
-<!-- Example: Spec Constitution, TaskFlow Constitution, etc. -->
+<!--
+    Sync Impact Report
+    - Version change: 0.0.0 → 1.0.0
+    - List of modified principles: 5 principles updated, 2 new principles added.
+    - Added sections: Principles VI, VII
+    - Removed sections: None
+    - Templates requiring updates:
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.specify/templates/plan-template.md
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.specify/templates/spec-template.md
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.specify/templates/tasks-template.md
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/analyze.toml
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/clarify.toml
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/constitution.toml
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/implement.toml
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/plan.toml
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/specify.toml
+        - ✅ /home/delian/src/kircho/zsh-ai-autosuggestions/.gemini/commands/tasks.toml
+    - Follow-up TODOs: None
+-->
+# zsh-ai-autosuggestions Constitution
 
 ## Core Principles
 
-### [PRINCIPLE_1_NAME]
-<!-- Example: I. Library-First -->
-[PRINCIPLE_1_DESCRIPTION]
-<!-- Example: Every feature starts as a standalone library; Libraries must be self-contained, independently testable, documented; Clear purpose required - no organizational-only libraries -->
+### I. Code Quality Standard
+All code MUST adhere to established style guides and best practices. Code should be clear, concise, and maintainable.
 
-### [PRINCIPLE_2_NAME]
-<!-- Example: II. CLI Interface -->
-[PRINCIPLE_2_DESCRIPTION]
-<!-- Example: Every library exposes functionality via CLI; Text in/out protocol: stdin/args → stdout, errors → stderr; Support JSON + human-readable formats -->
+### II. Comprehensive Testing
+Every new feature or bug fix MUST be accompanied by a suite of tests, including unit, integration, and end-to-end tests where appropriate. TDD is strongly encouraged.
 
-### [PRINCIPLE_3_NAME]
-<!-- Example: III. Test-First (NON-NEGOTIABLE) -->
-[PRINCIPLE_3_DESCRIPTION]
-<!-- Example: TDD mandatory: Tests written → User approved → Tests fail → Then implement; Red-Green-Refactor cycle strictly enforced -->
+### III. User Experience Cohesion
+The user interface and experience MUST be consistent across the entire application, following established design patterns and guidelines.
 
-### [PRINCIPLE_4_NAME]
-<!-- Example: IV. Integration Testing -->
-[PRINCIPLE_4_DESCRIPTION]
-<!-- Example: Focus areas requiring integration tests: New library contract tests, Contract changes, Inter-service communication, Shared schemas -->
+### IV. Performance as a Feature
+Performance considerations are a primary concern. All new code MUST be written with performance in mind, and performance regressions MUST be treated as bugs.
 
-### [PRINCIPLE_5_NAME]
-<!-- Example: V. Observability, VI. Versioning & Breaking Changes, VII. Simplicity -->
-[PRINCIPLE_5_DESCRIPTION]
-<!-- Example: Text I/O ensures debuggability; Structured logging required; Or: MAJOR.MINOR.BUILD format; Or: Start simple, YAGNI principles -->
+### V. Modularity and Reusability
+Code SHOULD be organized into reusable modules. Follow the DRY (Don't Repeat Yourself) principle to avoid duplication.
 
-## [SECTION_2_NAME]
-<!-- Example: Additional Constraints, Security Requirements, Performance Standards, etc. -->
+### VI. Documentation Clarity
+All public APIs, complex algorithms, and architectural decisions MUST be clearly documented.
 
-[SECTION_2_CONTENT]
-<!-- Example: Technology stack requirements, compliance standards, deployment policies, etc. -->
+### VII. Dependency Frugality
+External libraries and dependencies SHOULD be kept to a minimum. Each new dependency requires justification and review.
 
-## [SECTION_3_NAME]
-<!-- Example: Development Workflow, Review Process, Quality Gates, etc. -->
+## Development Workflow
 
-[SECTION_3_CONTENT]
-<!-- Example: Code review requirements, testing gates, deployment approval process, etc. -->
+The development process MUST follow the established git-flow, with all new work being done in feature branches. All code MUST be peer-reviewed before being merged into the main branch.
+
+## Quality Assurance
+
+All new features and bug fixes MUST be tested across all supported platforms and browsers. Automated testing is required for all new code.
 
 ## Governance
-<!-- Example: Constitution supersedes all other practices; Amendments require documentation, approval, migration plan -->
 
-[GOVERNANCE_RULES]
-<!-- Example: All PRs/reviews must verify compliance; Complexity must be justified; Use [GUIDANCE_FILE] for runtime development guidance -->
+This Constitution supersedes all other practices. Amendments require documentation, approval, and a migration plan. All PRs/reviews must verify compliance.
 
-**Version**: [CONSTITUTION_VERSION] | **Ratified**: [RATIFICATION_DATE] | **Last Amended**: [LAST_AMENDED_DATE]
-<!-- Example: Version: 2.1.1 | Ratified: 2025-06-13 | Last Amended: 2025-07-16 -->
+**Version**: 1.0.0 | **Ratified**: 2025-10-05 | **Last Amended**: 2025-10-05
