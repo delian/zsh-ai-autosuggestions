@@ -642,9 +642,25 @@ _zsh_ai_start_daemon() {
         daemon_cmd="$daemon_cmd --config '$config_file'"
     fi
     
-    # Start daemon with output redirection
+    # Start daemon with output redirection and environment variables
     local daemon_log="/tmp/zsh-ai-daemon-$$.log"
-    if ! eval "$daemon_cmd" >"$daemon_log" 2>&1 & then
+    
+    # Preserve important environment variables for daemon
+    local env_vars=""
+    [[ -n "$OPENAI_API_KEY" ]] && env_vars="OPENAI_API_KEY='$OPENAI_API_KEY' "
+    [[ -n "$ANTHROPIC_API_KEY" ]] && env_vars="${env_vars}ANTHROPIC_API_KEY='$ANTHROPIC_API_KEY' "
+    [[ -n "$GEMINI_API_KEY" ]] && env_vars="${env_vars}GEMINI_API_KEY='$GEMINI_API_KEY' "
+    
+    # Start daemon with environment variables
+    local full_cmd="${env_vars}${daemon_cmd}"
+    
+    # Debug output
+    if [[ "$ZSH_AUTOSUGGEST_AI_DEBUG" == "true" ]]; then
+        echo "DEBUG: Starting daemon with command: $full_cmd" >&2
+        echo "DEBUG: Log file: $daemon_log" >&2
+    fi
+    
+    if ! eval "$full_cmd" >"$daemon_log" 2>&1 & then
         echo "Warning: Failed to start zsh-ai-daemon process" >&2
         _zsh_ai_release_daemon_lock
         return 1
@@ -804,11 +820,19 @@ _zsh_ai_cleanup_daemon_files() {
 #
 _zsh_ai_wait_for_daemon_startup() {
     local wait_time=0
-    local max_wait=5
-    local check_interval=0.2
+    local max_wait=10
+    local check_interval=0.5
     
     while [[ $wait_time -lt $max_wait ]]; do
+        if [[ "$ZSH_AUTOSUGGEST_AI_DEBUG" == "true" ]]; then
+            echo "DEBUG: Waiting for daemon startup... (${wait_time}s/${max_wait}s)" >&2
+            echo "DEBUG: Socket exists: $([[ -S "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" ]] && echo "YES" || echo "NO")" >&2
+        fi
+        
         if [[ -S "$ZSH_AUTOSUGGEST_AI_DAEMON_SOCKET" ]] && _zsh_ai_ping_daemon; then
+            if [[ "$ZSH_AUTOSUGGEST_AI_DEBUG" == "true" ]]; then
+                echo "DEBUG: Daemon startup successful after ${wait_time}s" >&2
+            fi
             return 0
         fi
         sleep $check_interval
@@ -893,8 +917,15 @@ _zsh_ai_restart_daemon_background() {
         daemon_cmd="$daemon_cmd --config '$config_file'"
     fi
     
+    # Preserve important environment variables for daemon
+    local env_vars=""
+    [[ -n "$OPENAI_API_KEY" ]] && env_vars="OPENAI_API_KEY='$OPENAI_API_KEY' "
+    [[ -n "$ANTHROPIC_API_KEY" ]] && env_vars="${env_vars}ANTHROPIC_API_KEY='$ANTHROPIC_API_KEY' "
+    [[ -n "$GEMINI_API_KEY" ]] && env_vars="${env_vars}GEMINI_API_KEY='$GEMINI_API_KEY' "
+    
     local daemon_log="/tmp/zsh-ai-daemon-monitor-$$.log"
-    if eval "$daemon_cmd" >"$daemon_log" 2>&1 & then
+    local full_cmd="${env_vars}${daemon_cmd}"
+    if eval "$full_cmd" >"$daemon_log" 2>&1 & then
         _ZSH_AI_DAEMON_PID=$!
         _ZSH_AI_DAEMON_LAST_RESTART_TIME=$current_time
         echo "$_ZSH_AI_DAEMON_PID" > "$_ZSH_AI_DAEMON_PID_FILE"
@@ -4924,8 +4955,7 @@ if [[ "${BASH_SOURCE[0]}" != "${0}" ]] || [[ "${(%):-%N}" != "${0}" ]]; then
     _zsh_autosuggest_ai_setup
 fi
 #
-# D
-aemon Instance Recovery and Cleanup Utilities
+# Daemon Instance Recovery and Cleanup Utilities
 # Provides shell functions for detecting and cleaning up stale daemon processes
 #
 
